@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Finanças</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#0b1115;--c:#131c22;--t:#e5ecef;--m:#8fa1ab;--b:#24343d;--a:#3cc5bd;--w:#e0a345;--r:#ef7a6c;--g:#5cc47e}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--t);font-variant-numeric:tabular-nums}
+header{position:sticky;top:0;z-index:5;background:var(--c);border-bottom:1px solid var(--b);padding:10px 16px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+h1{font-size:19px;margin:0;flex:1;letter-spacing:-.01em}
+nav{display:flex;gap:2px;width:100%;overflow-x:auto}
+nav button{background:none;border:0;border-bottom:3px solid transparent;padding:8px 14px;font:inherit;color:var(--m);cursor:pointer;white-space:nowrap}
+nav button.on{color:var(--t);border-color:var(--a);font-weight:600}
+main{max-width:1100px;margin:0 auto;padding:16px}
+section{display:none}section.on{display:block}
+.card{background:var(--c);border:1px solid var(--b);border-radius:8px;padding:14px;margin-bottom:14px}
+h2{font-size:15px;margin:0 0 10px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px}
+.kpi{background:var(--c);border:1px solid var(--b);border-radius:8px;padding:12px}
+.kpi small{color:var(--m);display:block}.kpi b{font-size:22px;letter-spacing:-.02em}
+.up{color:var(--g)}.dn{color:var(--r)}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:14px}
+.ch{position:relative;height:260px}
+form,.f{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
+label{display:flex;flex-direction:column;font-size:12px;color:var(--m);gap:2px}
+input,select,button.b{font:inherit;padding:7px 9px;border:1px solid var(--b);border-radius:6px;background:var(--bg);color:var(--t);min-width:0}
+input[type=number]{width:120px}
+button.b{background:var(--a);color:#04201e;border-color:var(--a);cursor:pointer;font-weight:600}
+button.g{background:none;color:var(--t);border-color:var(--b)}
+button.s{padding:3px 8px;font-size:12px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--b);font-size:14px}
+th{color:var(--m);font-weight:500;font-size:12px}td.n,th.n{text-align:right}
+.bar{height:6px;background:var(--b);border-radius:3px;min-width:60px}.bar i{display:block;height:100%;border-radius:3px;background:var(--a)}
+.bar i.over{background:var(--r)}
+.scroll{overflow-x:auto}
+dialog{border:1px solid var(--b);border-radius:8px;background:var(--c);color:var(--t);max-width:420px;width:92%}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--t);color:var(--bg);padding:8px 14px;border-radius:6px;display:none;z-index:9}
+.note{color:var(--m);font-size:12px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--a);outline-offset:1px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Finanças</h1>
+  <button class="b g s" onclick="hist()">Histórico</button>
+  <button class="b" onclick="sync()" id="syncBtn">SYNC</button>
+  <nav id="nav">
+    <button data-t="t1" class="on">Despesas e orçamento</button>
+    <button data-t="t2">Património</button>
+    <button data-t="t3">Carteira</button>
+    <button data-t="t4">Gestão</button>
+  </nav>
+</header>
+<main>
+<section id="t1" class="on"></section>
+<section id="t2"></section>
+<section id="t3"></section>
+<section id="t4"></section>
+</main>
+<dialog id="dlg"></dialog>
+<div id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s), uid=()=>Math.random().toString(36).slice(2,9);
+const eur=n=>(n||0).toLocaleString('pt-PT',{style:'currency',currency:'EUR'});
+const eur0=n=>(n||0).toLocaleString('pt-PT',{style:'currency',currency:'EUR',maximumFractionDigits:0});
+const nowYM=()=>new Date().toISOString().slice(0,7);
+const today=()=>new Date().toISOString().slice(0,10);
+const nowLocal=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,16);
+const shift=(ym,i)=>{const[y,m]=ym.split('-').map(Number),d=new Date(y,m-1+i,1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')};
+const MN=ym=>{const[y,m]=ym.split('-');return new Date(y,m-1,1).toLocaleDateString('pt-PT',{month:'short',year:'2-digit'})};
+const sum=a=>a.reduce((x,y)=>x+y,0);
+const kpi=(l,v,sub,cls)=>`<div class="kpi"><small>${l}</small><b${cls?` class="${cls}"`:''}>${v}</b>${sub?`<div class="note">${sub}</div>`:''}</div>`;
+const ins=a=>a.length?`<div class="card"><h2>Sugestões</h2><ul style="margin:0;padding-left:18px;display:grid;gap:8px">${a.map(x=>`<li>${x}</li>`).join('')}</ul></div>`:'';
+const PAL=['#3cc5bd','#e0a345','#9b87f5','#ef7a6c','#5aa9e6','#a3c957','#e879b0','#9aa7b0','#f0b968','#4fd1a5','#c08a6b','#7f9fd4'];
+const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2600)};
+
+/* Cola aqui o URL do teu Worker entre as aspas, uma só vez. Exemplo: 'https://financas.o-teu-nome.workers.dev' */
+const WORKER_URL='https://financas.diogoplour.workers.dev';
+const KEY='fin_state_v1';
+const DEF=()=>({updatedAt:0,
+  cats:[['Supermercado','variavel',400],['Consultas','variavel',0],['Terapia da fala','mensal',0],['Eletricidade','mensal',0],['Água','mensal',0],['IMI','anual',0],['Seguro de saúde','mensal',0],['Seguro do carro','anual',0]].map(([name,freq,budget])=>({id:uid(),name,freq,budget})),
+  exp:[],banks:[{id:'b1',name:'Banco 1'},{id:'b2',name:'Banco 2'}],assets:{},trades:[],prices:{}});
+let S=JSON.parse(localStorage.getItem(KEY)||'null')||DEF();
+let meta=JSON.parse(localStorage.getItem('fin_meta')||'{}');
+const saveMeta=()=>localStorage.setItem('fin_meta',JSON.stringify(meta));
+function save(){S.updatedAt=Date.now();localStorage.setItem(KEY,JSON.stringify(S));render()}
+
+const charts={};
+function draw(id,cfg){charts[id]?.destroy();cfg.options={responsive:true,maintainAspectRatio:false,...cfg.options};charts[id]=new Chart(document.getElementById(id),cfg)}
+Chart.defaults.color='#8fa1ab';Chart.defaults.borderColor='#24343d';
+
+/* ---------- tabs ---------- */
+$('#nav').onclick=e=>{const t=e.target.dataset.t;if(!t)return;
+  document.querySelectorAll('nav button,section').forEach(x=>x.classList.remove('on'));
+  e.target.classList.add('on');$('#'+t).classList.add('on');render()};
+
+/* ---------- TAB 1: despesas ---------- */
+let selM=nowYM(),editE=null;
+function monthly(){const m={};const add=(k,c,v)=>{(m[k]??={});m[k][c]=(m[k][c]||0)+v};
+  for(const e of S.exp){const c=S.cats.find(x=>x.id===e.cat);if(!c)continue;const k=e.date.slice(0,7);
+    if(c.freq==='anual')for(let i=0;i<12;i++)add(shift(k,i),c.id,e.amount/12);else add(k,c.id,e.amount)}
+  return m}
+function r1(){
+  const M=monthly(),mm=M[selM]||{},tot=sum(Object.values(mm)),bud=sum(S.cats.map(c=>+c.budget||0));
+  const all=Object.keys(M).filter(k=>k<=nowYM()).sort(),first=all[0];
+  const nm=first?(()=>{let n=0,k=first;while(k<=nowYM()){n++;k=shift(k,1)}return n})():1;
+  const avgOf=id=>sum(all.map(k=>M[k][id]||0))/nm;
+  const avgTot=sum(S.cats.map(c=>avgOf(c.id)));
+  const win=Array.from({length:12},(_,i)=>shift(nowYM(),i-11)).filter(k=>!first||k>=first);
+  const tots=win.map(k=>sum(Object.values(M[k]||{})));
+  const avg12=tots.length?sum(tots)/tots.length:0;
+  let hi=null,lo=null;win.forEach((k,i)=>{if(tots[i]>0){if(!hi||tots[i]>hi.v)hi={k,v:tots[i]};if(!lo||tots[i]<lo.v)lo={k,v:tots[i]}}});
+  const prevT=sum(Object.values(M[shift(selM,-1)]||{})),d1=tot-prevT,pc1=prevT?d1/prevT*100:0;
+  const catAvg=S.cats.map(c=>({n:c.name,v:avgOf(c.id)})).sort((a,b)=>b.v-a.v),totAvg=sum(catAvg.map(x=>x.v));
+  const over=S.cats.filter(c=>c.budget>0&&(mm[c.id]||0)>c.budget),nob=S.cats.filter(c=>!(c.budget>0));
+  const ann=sum(S.cats.filter(c=>c.freq==='anual').map(c=>avgOf(c.id)));
+  const sg1=[];
+  if(totAvg>0&&catAvg[0].v>0)sg1.push(`<b>${catAvg[0].n}</b> pesa ${(catAvg[0].v/totAvg*100).toFixed(0)}% da tua despesa média. Cortar 10% poupa cerca de ${eur(catAvg[0].v*12*.1)} por ano.`);
+  if(ann>0)sg1.push(`As despesas anuais custam ${eur(ann)} por mês. Reserva esse valor todos os meses para não seres apanhado de surpresa.`);
+  if(over.length)sg1.push(`Acima do orçamento em ${MN(selM)}: ${over.map(c=>c.name).join(', ')}.`);
+  if(nob.length)sg1.push(`Sem orçamento definido: ${nob.map(c=>c.name).join(', ')}. Define-os no separador Gestão.`);
+  if(totAvg>0&&bud>0&&bud<totAvg*.9)sg1.push(`O orçamento total (${eur(bud)}) é inferior à tua média real (${eur(totAvg)}). Ajusta o orçamento ou reduz gastos.`);
+  const ed=editE&&S.exp.find(x=>x.id===editE)||{date:today(),cat:S.cats[0]?.id,amount:'',note:''};
+  const list=S.exp.filter(e=>e.date.slice(0,7)===selM||(S.cats.find(c=>c.id===e.cat)?.freq==='anual'&&false)).sort((a,b)=>b.date.localeCompare(a.date));
+  $('#t1').innerHTML=`
+  <div class="card"><div class="f">
+    <label>Mês<input type="month" value="${selM}" onchange="selM=this.value||nowYM();r1()"></label>
+    <span class="note">Despesas anuais são repartidas por 12 meses a partir do mês do pagamento.</span></div></div>
+  <div class="kpis">
+    <div class="kpi"><small>Gasto no mês</small><b>${eur(tot)}</b></div>
+    <div class="kpi"><small>Orçamento mensal</small><b>${eur(bud)}</b></div>
+    <div class="kpi"><small>Diferença</small><b class="${bud-tot<0?'dn':'up'}">${eur(bud-tot)}</b></div>
+    <div class="kpi"><small>Média mensal (histórico)</small><b>${eur(avgTot)}</b></div></div>
+  <div class="row">
+    <div class="card"><h2>Últimos 12 meses por tipo</h2><div class="ch"><canvas id="c1"></canvas></div></div>
+    <div class="card"><h2>Distribuição em ${MN(selM)}</h2><div class="ch"><canvas id="c2"></canvas></div></div></div>
+  <div class="kpis">${kpi('Média dos últimos 12 meses',eur(avg12))}${kpi('Projeção anual',eur(avg12*12))}${kpi('Mês mais caro',hi?eur(hi.v):'—',hi&&MN(hi.k))}${kpi('Mês mais barato',lo?eur(lo.v):'—',lo&&MN(lo.k))}${kpi('Face ao mês anterior',prevT?(d1>=0?'+':'')+eur(d1):'—',prevT?(pc1>=0?'+':'')+pc1.toFixed(0)+'%':'',d1>0?'dn':'up')}</div>
+  <div class="row"><div class="card"><h2>Média mensal por tipo</h2><div class="ch"><canvas id="c7"></canvas></div></div>
+    <div class="card"><h2>Total por mês e média</h2><div class="ch"><canvas id="c8"></canvas></div></div></div>
+  ${ins(sg1)}
+  <div class="card"><h2>${editE?'Editar despesa':'Nova despesa'}</h2>
+    <form onsubmit="return saveExp(event)">
+      <label>Data<input type="date" id="e_d" value="${ed.date}" required></label>
+      <label>Tipo<select id="e_c">${S.cats.map(c=>`<option value="${c.id}" ${c.id===ed.cat?'selected':''}>${c.name} (${c.freq})</option>`).join('')}</select></label>
+      <label>Valor (€)<input type="number" step="0.01" id="e_a" value="${ed.amount}" required></label>
+      <label>Nota<input id="e_n" value="${ed.note||''}"></label>
+      <button class="b">${editE?'Guardar':'Adicionar'}</button>${editE?'<button type="button" class="b g" onclick="editE=null;r1()">Cancelar</button>':''}
+    </form></div>
+  <div class="card"><h2>Orçamento por tipo</h2><p class="note">Para adicionar ou editar tipos, usa o separador Gestão.</p><div class="scroll"><table>
+    <tr><th>Tipo</th><th>Frequência</th><th class="n">Orçamento/mês</th><th class="n">Em ${MN(selM)}</th><th>Utilização</th><th class="n">Média/mês</th></tr>
+    ${S.cats.map(c=>{const v=mm[c.id]||0,p=c.budget>0?Math.min(100,v/c.budget*100):0;
+      return`<tr><td>${c.name}</td><td>${c.freq}</td>
+      <td class="n">${eur(c.budget||0)}</td>
+      <td class="n">${eur(v)}</td><td><div class="bar"><i class="${c.budget>0&&v>c.budget?'over':''}" style="width:${p}%"></i></div></td>
+      <td class="n">${eur(avgOf(c.id))}</td></tr>`}).join('')}
+  </table></div></div>
+  <div class="card"><h2>Lançamentos de ${MN(selM)}</h2><div class="scroll"><table>
+    <tr><th>Data</th><th>Tipo</th><th class="n">Valor</th><th>Nota</th><th></th></tr>
+    ${list.map(e=>`<tr><td>${e.date}</td><td>${S.cats.find(c=>c.id===e.cat)?.name||'?'}</td><td class="n">${eur(e.amount)}</td><td>${e.note||''}</td>
+      <td><button class="b g s" onclick="editE='${e.id}';r1();scrollTo(0,0)">Editar</button> <button class="b g s" onclick="delExp('${e.id}')">Apagar</button></td></tr>`).join('')||'<tr><td colspan="5" class="note">Sem lançamentos neste mês.</td></tr>'}
+  </table></div></div>`;
+  const ms=Array.from({length:12},(_,i)=>shift(nowYM(),i-11));
+  draw('c1',{type:'bar',data:{labels:ms.map(MN),datasets:S.cats.map((c,i)=>({label:c.name,backgroundColor:PAL[i%PAL.length],data:ms.map(k=>+((M[k]||{})[c.id]||0).toFixed(2))}))},
+    options:{scales:{x:{stacked:true},y:{stacked:true,ticks:{callback:v=>eur0(v)}}},plugins:{tooltip:{callbacks:{label:c=>c.dataset.label+': '+eur(c.raw)}}}}});
+  const cs=S.cats.filter(c=>mm[c.id]>0);
+  draw('c2',{type:'doughnut',data:{labels:cs.map(c=>c.name),datasets:[{data:cs.map(c=>+mm[c.id].toFixed(2)),backgroundColor:cs.map(c=>PAL[S.cats.indexOf(c)%PAL.length]),borderWidth:0}]},
+    options:{plugins:{tooltip:{callbacks:{label:c=>c.label+': '+eur(c.raw)}}}}});
+  draw('c7',{type:'bar',data:{labels:catAvg.map(x=>x.n),datasets:[{data:catAvg.map(x=>+x.v.toFixed(2)),backgroundColor:PAL}]},
+    options:{indexAxis:'y',plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>eur(c.raw)}}},scales:{x:{ticks:{callback:v=>eur0(v)}}}}});
+  draw('c8',{type:'line',data:{labels:ms.map(MN),datasets:[{label:'Total',data:ms.map(k=>+sum(Object.values(M[k]||{})).toFixed(2)),borderColor:'#3cc5bd',backgroundColor:'rgba(60,197,189,.15)',fill:true,tension:.25},
+    {label:'Média',data:ms.map(()=>+avg12.toFixed(2)),borderColor:'#e0a345',borderDash:[6,4],pointRadius:0}]},
+    options:{plugins:{tooltip:{callbacks:{label:c=>c.dataset.label+': '+eur(c.raw)}}},scales:{y:{ticks:{callback:v=>eur0(v)}}}}});
+}
+function saveExp(ev){ev.preventDefault();const o={id:editE||uid(),date:$('#e_d').value,cat:$('#e_c').value,amount:+$('#e_a').value,note:$('#e_n').value};
+  if(editE)S.exp=S.exp.map(x=>x.id===editE?o:x);else S.exp.push(o);selM=o.date.slice(0,7);editE=null;save();return false}
+function delExp(id){if(confirm('Apagar este lançamento?')){S.exp=S.exp.filter(x=>x.id!==id);save()}}
+function setBud(id,v){S.cats.find(c=>c.id===id).budget=+v;save()}
+function addCat(ev){ev.preventDefault();S.cats.push({id:uid(),name:$('#n_n').value.trim(),freq:$('#n_f').value,budget:+$('#n_b').value});save();return false}
+function upCat(id,k,v){if(k==='name'){v=v.trim();if(!v)return r4()}S.cats.find(c=>c.id===id)[k]=v;save()}
+function delCat(id){const n=S.exp.filter(e=>e.cat===id).length;
+  if(!confirm(n?`Apagar este tipo e os ${n} lançamentos associados?`:'Apagar este tipo?'))return;
+  S.exp=S.exp.filter(e=>e.cat!==id);S.cats=S.cats.filter(c=>c.id!==id);save()}
+
+function avgSpend(){const M=monthly(),ks=Object.keys(M).filter(k=>k<=nowYM()).sort();if(!ks.length)return 0;
+  let n=0,k=ks[0];while(k<=nowYM()){n++;k=shift(k,1)}return sum(ks.map(k=>sum(Object.values(M[k]))))/n}
+/* ---------- TAB 2: património ---------- */
+let aM=nowYM(),aMode='all';
+const bankTot=a=>a?sum(S.banks.map(b=>(a.banks[b.id]?.o||0)+(a.banks[b.id]?.p||0))):0;
+const invTot=a=>a?(a.stocks||0)+(a.etfs||0):0;
+const mTot=(a,mode)=>mode==='bank'?bankTot(a):mode==='inv'?invTot(a):bankTot(a)+invTot(a);
+function r2(){
+  const ks=Object.keys(S.assets).sort();
+  const prev=ks.filter(k=>k<aM).pop();
+  const cur=S.assets[aM],src=cur||S.assets[prev]||{banks:{},stocks:0,etfs:0};
+  const lastK=ks[ks.length-1],pk=ks[ks.length-2];
+  const L=S.assets[lastK],P=S.assets[pk];
+  const tv=ks.map(k=>mTot(S.assets[k],'all')),bv=ks.map(k=>bankTot(S.assets[k]));
+  const dts=tv.slice(1).map((v,i)=>v-tv[i]),dbs=bv.slice(1).map((v,i)=>v-bv[i]);
+  const avgD=dts.length?sum(dts)/dts.length:0,avgB=dbs.length?sum(dbs)/dbs.length:0;
+  const bi=dts.length?dts.indexOf(Math.max(...dts)):-1,wi=dts.length?dts.indexOf(Math.min(...dts)):-1,nDown=dts.filter(d=>d<0).length;
+  const tL=L?mTot(L,'all'):0,pBank=tL?bankTot(L)/tL*100:0,asp=avgSpend(),res=asp>0&&L?bankTot(L)/asp:0;
+  const sg2=[];
+  if(dts.length>=2)sg2.push(`Ao ritmo médio de ${eur(avgD)} por mês, terás cerca de ${eur(tL+avgD*12)} daqui a 12 meses.`);
+  if(res>0)sg2.push(res<3?`Os bancos cobrem ${res.toFixed(1)} meses de despesas. Uma reserva de emergência costuma ser de 3 a 6 meses.`:`Os bancos cobrem ${res.toFixed(1)} meses de despesas, acima dos 3 a 6 meses habituais de reserva de emergência.`);
+  if(L){const ord=sum(S.banks.map(b=>L.banks[b.id]?.o||0));if(tL&&ord/tL>.25)sg2.push(`${(ord/tL*100).toFixed(0)}% do património está em contas à ordem. O que exceder a reserva de emergência pode render mais numa conta a prazo.`)}
+  if(wi>=0&&dts[wi]<0)sg2.push(`A maior descida foi em ${MN(ks[wi+1])} (${eur(dts[wi])}). Regista a razão na descrição desse mês.`);
+  const kp=(lbl,fn)=>{const v=L?fn(L):0,d=P?v-fn(P):0,pc=P&&fn(P)?d/fn(P)*100:0;
+    return`<div class="kpi"><small>${lbl}${lastK?' · '+MN(lastK):''}</small><b>${eur(v)}</b><div class="${d>=0?'up':'dn'}">${P?(d>=0?'+':'')+eur(d)+' ('+pc.toFixed(1)+'%)':'sem mês anterior'}</div></div>`};
+  $('#t2').innerHTML=`
+  <div class="kpis">${kp('Total',a=>mTot(a,'all'))}${kp('Só bancos',bankTot)}${kp('Ações + ETFs',invTot)}</div>
+  <div class="kpis">${kpi('Crescimento médio por mês',dts.length?(avgD>=0?'+':'')+eur(avgD):'—','total',avgD>=0?'up':'dn')}${kpi('Crescimento médio (só bancos)',dbs.length?(avgB>=0?'+':'')+eur(avgB):'—','',avgB>=0?'up':'dn')}${kpi('Melhor mês',bi>=0?'+'+eur(dts[bi]):'—',bi>=0?MN(ks[bi+1]):'')}${kpi('Pior mês',wi>=0?eur(dts[wi]):'—',wi>=0?MN(ks[wi+1]):'')}${kpi('Meses a descer',dts.length?nDown+' de '+dts.length:'—')}${kpi('Reserva nos bancos',res>0?res.toFixed(1)+' meses':'—','de despesas médias')}${kpi('Peso dos bancos',L?pBank.toFixed(0)+'%':'—','do património')}</div>
+  <div class="row"><div class="card"><h2>Composição atual</h2><div class="ch"><canvas id="c9"></canvas></div></div>${ins(sg2)}</div>
+  <div class="row">
+    <div class="card"><div class="f"><h2 style="flex:1">Evolução</h2>
+      <select onchange="aMode=this.value;r2()"><option value="all" ${aMode==='all'?'selected':''}>Total</option><option value="bank" ${aMode==='bank'?'selected':''}>Só bancos</option><option value="inv" ${aMode==='inv'?'selected':''}>Ações + ETFs</option></select></div>
+      <div class="ch"><canvas id="c3"></canvas></div></div>
+    <div class="card"><h2>Diferença face ao mês anterior</h2><div class="ch"><canvas id="c4"></canvas></div></div></div>
+  <div class="card"><h2>${cur?'Editar':'Novo registo de'} ${MN(aM)}</h2>
+    <p class="note">Os valores vêm preenchidos com o último registo anterior; altera só o que mudou. Para criar ou renomear contas, usa o separador Gestão.</p>
+    <form onsubmit="return saveAsset(event)">
+      <label>Mês<input type="month" id="a_m" value="${aM}" onchange="aM=this.value;r2()" required></label></form>
+    <form onsubmit="return saveAsset(event)" style="margin-top:8px">
+    ${S.banks.map(b=>{const x=src.banks[b.id]||{};return`<div class="f" style="width:100%"><strong style="width:130px">${b.name}</strong>
+      <label>Conta à ordem<input type="number" step="0.01" id="o_${b.id}" value="${x.o??0}"></label>
+      <label>Conta a prazo<input type="number" step="0.01" id="p_${b.id}" value="${x.p??0}"></label>
+      <label style="flex:1;min-width:160px">Descrição (opcional)<input id="n_${b.id}" value="${cur?(x.n||''):''}"></label></div>`}).join('')}
+      <div class="f" style="width:100%"><strong style="width:130px">Investimentos</strong>
+      <label>Ações (€)<input type="number" step="0.01" id="a_s" value="${src.stocks||0}"></label>
+      <label>ETFs (€)<input type="number" step="0.01" id="a_e" value="${src.etfs||0}"></label></div>
+      <div style="width:100%"><button class="b">Guardar mês</button> </div>
+    </form></div>
+  <div class="card"><h2>Histórico</h2><div class="scroll"><table>
+    <tr><th>Mês</th><th class="n">Bancos</th><th class="n">Ações</th><th class="n">ETFs</th><th class="n">Total</th><th class="n">Δ total</th><th>Notas</th><th></th></tr>
+    ${ks.slice().reverse().map(k=>{const a=S.assets[k],i=ks.indexOf(k),d=i?mTot(a,'all')-mTot(S.assets[ks[i-1]],'all'):null;
+      const notes=S.banks.map(b=>a.banks[b.id]?.n?b.name+': '+a.banks[b.id].n:'').filter(Boolean).join(' | ');
+      return`<tr><td>${MN(k)}</td><td class="n">${eur(bankTot(a))}</td><td class="n">${eur(a.stocks)}</td><td class="n">${eur(a.etfs)}</td><td class="n">${eur(mTot(a,'all'))}</td>
+      <td class="n ${d>=0?'up':'dn'}">${d===null?'—':(d>=0?'+':'')+eur(d)}</td><td>${notes}</td>
+      <td><button class="b g s" onclick="aM='${k}';r2();scrollTo(0,400)">Editar</button> <button class="b g s" onclick="delAsset('${k}')">Apagar</button></td></tr>`}).join('')||'<tr><td colspan="8" class="note">Ainda sem registos.</td></tr>'}
+  </table></div></div>`;
+  const lab=ks.map(MN),vals=ks.map(k=>mTot(S.assets[k],aMode));
+  draw('c3',{type:'line',data:{labels:lab,datasets:[{label:'€',data:vals,borderColor:'#3cc5bd',backgroundColor:'rgba(60,197,189,.15)',fill:true,tension:.25}]},
+    options:{plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>eur(c.raw)}}},scales:{y:{ticks:{callback:v=>eur0(v)}}}}});
+  const diffs=vals.map((v,i)=>i?v-vals[i-1]:0);
+  draw('c4',{type:'bar',data:{labels:lab,datasets:[{data:diffs,backgroundColor:diffs.map(d=>d>=0?'#5cc47e':'#ef7a6c')}]},
+    options:{plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>eur(c.raw)}}},scales:{y:{ticks:{callback:v=>eur0(v)}}}}});
+  if(L)draw('c9',{type:'doughnut',data:{labels:['Conta à ordem','Conta a prazo','Ações','ETFs'],datasets:[{data:[sum(S.banks.map(b=>L.banks[b.id]?.o||0)),sum(S.banks.map(b=>L.banks[b.id]?.p||0)),L.stocks||0,L.etfs||0],backgroundColor:PAL,borderWidth:0}]},
+    options:{plugins:{tooltip:{callbacks:{label:c=>c.label+': '+eur(c.raw)}}}}});
+}
+function saveAsset(ev){ev.preventDefault();const m=$('#a_m').value;if(!m)return false;aM=m;const banks={};
+  S.banks.forEach(b=>banks[b.id]={o:+$('#o_'+b.id).value,p:+$('#p_'+b.id).value,n:$('#n_'+b.id).value});
+  S.assets[m]={banks,stocks:+$('#a_s').value,etfs:+$('#a_e').value};save();toast('Mês guardado');return false}
+function delAsset(k){if(confirm('Apagar o registo de '+MN(k)+'?')){delete S.assets[k];save()}}
+function addBank(ev){ev.preventDefault();const n=$('#bk_n').value.trim();if(n){S.banks.push({id:uid(),name:n});save();toast('Conta criada')}return false}
+function upBank(id,v){v=v.trim();if(!v)return r4();S.banks.find(b=>b.id===id).name=v;save()}
+function delBank(id){if(!confirm('Apagar esta conta e todos os valores registados nela?'))return;
+  S.banks=S.banks.filter(b=>b.id!==id);Object.values(S.assets).forEach(a=>delete a.banks[id]);save()}
+
+/* ---------- TAB 4: gestão ---------- */
+const esc=t=>String(t).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+function r4(){
+  $('#t4').innerHTML=`
+  <div class="kpis">${kpi('Lançamentos de despesa',S.exp.length)}${kpi('Meses de património',Object.keys(S.assets).length)}${kpi('Compras',S.trades.length)}${kpi('Última sync',meta.last?new Date(meta.last).toLocaleDateString('pt-PT'):'nunca')}${kpi('Por enviar',S.updatedAt>(meta.last||0)?'Sim':'Não','',S.updatedAt>(meta.last||0)?'dn':'up')}${kpi('Tamanho dos dados',(JSON.stringify(S).length/1024).toFixed(1)+' KB')}</div>
+  <div class="card"><h2>Ligação à cloud</h2>
+    <p class="note">${WORKER_URL?'O URL está definido no início do index.html (WORKER_URL) e sobrepõe-se a este campo.':'Guardado só neste browser. Para o teres em todos os dispositivos, cola-o em WORKER_URL no início do index.html.'}</p>
+    <div class="f"><label style="flex:1;min-width:240px">URL do Worker<input id="api_u" value="${esc(meta.api||'')}" placeholder="https://financas.o-teu-nome.workers.dev"></label>
+    <button class="b g" onclick="setApi($('#api_u').value)">Guardar URL</button></div></div>
+  <div class="card"><h2>Cópia de segurança</h2><p class="note">Descarrega os teus dados num ficheiro JSON ou importa uma cópia anterior.</p>
+    <div class="f"><button class="b g" onclick="exportData()">Exportar JSON</button><label style="flex-direction:row;align-items:center;gap:8px">Importar<input type="file" accept=".json" onchange="importData(this.files[0])"></label></div></div>
+  <div class="card"><h2>Tipos de despesa</h2><div class="scroll"><table>
+    <tr><th>Nome</th><th>Frequência</th><th class="n">Orçamento/mês</th><th></th></tr>
+    ${S.cats.map(c=>`<tr><td><input value="${esc(c.name)}" onchange="upCat('${c.id}','name',this.value)"></td>
+      <td><select onchange="upCat('${c.id}','freq',this.value)">${[['mensal','mensal'],['anual','anual'],['variavel','variável (média)']].map(([v,l])=>`<option value="${v}" ${c.freq===v?'selected':''}>${l}</option>`).join('')}</select></td>
+      <td class="n"><input type="number" step="1" style="width:100px" value="${c.budget||0}" onchange="upCat('${c.id}','budget',+this.value)"></td>
+      <td><button class="b g s" onclick="delCat('${c.id}')">Apagar</button></td></tr>`).join('')}
+  </table></div>
+  <form style="margin-top:12px" onsubmit="return addCat(event)">
+    <label>Novo tipo<input id="n_n" required></label>
+    <label>Frequência<select id="n_f"><option value="mensal">mensal</option><option value="anual">anual</option><option value="variavel">variável (média)</option></select></label>
+    <label>Orçamento/mês<input type="number" id="n_b" value="0"></label><button class="b">Adicionar tipo</button></form></div>
+  <div class="card"><h2>Contas bancárias</h2><div class="scroll"><table>
+    <tr><th>Nome</th><th></th></tr>
+    ${S.banks.map(b=>`<tr><td><input value="${esc(b.name)}" onchange="upBank('${b.id}',this.value)"></td>
+      <td><button class="b g s" onclick="delBank('${b.id}')">Apagar</button></td></tr>`).join('')}
+  </table></div>
+  <form style="margin-top:12px" onsubmit="return addBank(event)"><label>Nova conta<input id="bk_n" required></label><button class="b">Adicionar conta</button></form></div>`}
+
+/* ---------- TAB 3: carteira ---------- */
+let editT=null,tFilter='all';
+function holdings(){const h={};
+  for(const t of S.trades){const x=h[t.isin]??={isin:t.isin,name:t.name,type:t.type,sym:t.sym,qty:0,cost:0};
+    x.qty+=t.qty;x.cost+=t.qty*t.price+(t.fees||0);if(t.name)x.name=t.name;if(t.sym)x.sym=t.sym}
+  return Object.values(h).map(x=>{const p=S.prices[x.isin];return{...x,avg:x.cost/x.qty,val:p?x.qty*p.p:x.cost,live:!!p}})}
+function fireCalc(F,V0,B0,y){
+  const now=new Date(),n=Math.max(0,(F.x-now.getFullYear())*12-now.getMonth()),i=Math.pow(1+F.r/100,1/12)-1,g=Math.pow(1+i,n);
+  const fv=V0*g+y*(i?(g-1)/i:n),basis=B0+y*n,gross=fv*.04,gf=fv>0?Math.max(0,(fv-basis)/fv):0,tax=gross*gf*F.t/100;
+  return{n,fv,basis,gross,tax,net:gross-tax,gf}}
+function setFire(k,v){S.fire={...Object.assign({x:2040,y:1000,r:5,t:28},S.fire||{}),[k]:+v};save()}
+function r3(){
+  const H=holdings().filter(h=>tFilter==='all'||h.type===tFilter);
+  const inv=sum(H.map(h=>h.cost)),val=sum(H.map(h=>h.val)),pl=val-inv;
+  const TT=S.trades.filter(t=>tFilter==='all'||t.type===tFilter),fees=sum(TT.map(t=>t.fees||0)),gross=sum(TT.map(t=>t.qty*t.price));
+  const mset=[...new Set(TT.map(t=>t.date.slice(0,7)))].sort();let nmo=0;if(mset.length){let k=mset[0];while(k<=nowYM()){nmo++;k=shift(k,1)}}
+  const top=H.slice().sort((a,b)=>b.val-a.val)[0],topP=top&&val?top.val/val*100:0;
+  const perf=H.filter(h=>h.live).map(h=>({n:h.name||h.sym||h.isin,p:(h.val/h.cost-1)*100})).sort((a,b)=>b.p-a.p);
+  const pf=x=>(x>=0?'+':'')+x.toFixed(1)+'%';
+  const F=Object.assign({x:2040,y:1000,r:5,t:28},S.fire||{}),HA=holdings(),V0=sum(HA.map(h=>h.val)),B0=sum(HA.map(h=>h.cost));
+  const fc=fireCalc(F,V0,B0,F.y),ys=[...new Set([500,1000,1500,2000,3000,F.y])].sort((a,b)=>a-b);
+  const sg3=[];
+  if(gross>0&&fees/gross>.01)sg3.push(`As taxas somam ${(fees/gross*100).toFixed(2)}% do valor comprado. Compras maiores e menos frequentes diluem as taxas.`);
+  if(H.length>1&&topP>40)sg3.push(`${top.name||top.sym||top.isin} representa ${topP.toFixed(0)}% da carteira. Uma posição tão grande aumenta o risco.`);
+  if(nmo>1)sg3.push(`Investes em média ${eur((gross+fees)/nmo)} por mês ao longo de ${nmo} meses. Compras regulares e de valor semelhante reduzem o efeito do momento da compra.`);
+  if(H.length&&!perf.length)sg3.push('Carrega em "Atualizar preços" para veres a rentabilidade de cada posição.');
+  const ed=editT&&S.trades.find(x=>x.id===editT)||{isin:'',name:'',type:'etf',exch:'',sym:'',date:nowLocal(),broker:'DEGIRO',qty:'',price:'',fees:0};
+  const tr=S.trades.slice().sort((a,b)=>b.date.localeCompare(a.date));
+  $('#t3').innerHTML=`
+  <div class="card"><div class="f"><label>Filtro dos gráficos<select onchange="tFilter=this.value;r3()">
+    <option value="all" ${tFilter==='all'?'selected':''}>Ações + ETFs</option><option value="acao" ${tFilter==='acao'?'selected':''}>Só ações</option><option value="etf" ${tFilter==='etf'?'selected':''}>Só ETFs</option></select></label>
+    <button class="b g" onclick="refreshPrices()">Atualizar preços</button></div></div>
+  <div class="kpis"><div class="kpi"><small>Investido (com taxas)</small><b>${eur(inv)}</b></div>
+    <div class="kpi"><small>Valor atual</small><b>${eur(val)}</b></div>
+    <div class="kpi"><small>Mais/menos-valia</small><b class="${pl>=0?'up':'dn'}">${(pl>=0?'+':'')+eur(pl)}</b></div></div>
+  <div class="row">
+    <div class="card"><h2>Capital investido ao longo do tempo</h2><div class="ch"><canvas id="c5"></canvas></div></div>
+    <div class="card"><h2>Peso de cada posição</h2><div class="ch"><canvas id="c6"></canvas></div></div></div>
+  <div class="kpis">${kpi('Compras',TT.length)}${kpi('Compra média',TT.length?eur(gross/TT.length):'—')}${kpi('Investido por mês',nmo?eur((gross+fees)/nmo):'—',nmo?nmo+' meses':'')}${kpi('Taxas pagas',eur(fees),gross?(fees/gross*100).toFixed(2)+'% do valor comprado':'')}${kpi('Rentabilidade',perf.length&&inv?pf(pl/inv*100):'—','',pl>=0?'up':'dn')}${kpi('Maior posição',top?(top.name||top.sym||top.isin):'—',top?topP.toFixed(0)+'% da carteira':'')}${kpi('Melhor posição',perf.length?perf[0].n:'—',perf.length?pf(perf[0].p):'')}${kpi('Pior posição',perf.length?perf[perf.length-1].n:'—',perf.length?pf(perf[perf.length-1].p):'')}</div>
+  <div class="row"><div class="card"><h2>Investido por mês</h2><div class="ch"><canvas id="c10"></canvas></div></div>${ins(sg3)}</div>
+  <div class="card"><h2>Simulador FIRE: regra dos 4% com impostos em Portugal</h2>
+    <form onsubmit="return false">
+      <label>Ano da reforma (X)<input type="number" step="1" min="${new Date().getFullYear()}" value="${F.x}" onchange="setFire('x',this.value)" style="width:100px"></label>
+      <label>Investimento mensal (Y, €)<input type="number" step="50" value="${F.y}" onchange="setFire('y',this.value)"></label>
+      <label>Retorno real anual (%)<input type="number" step="0.1" value="${F.r}" onchange="setFire('r',this.value)" style="width:100px"></label>
+      <label>Taxa de imposto sobre a mais-valia<select onchange="setFire('t',this.value)">${[[28,'28% (menos de 2 anos)'],[25.2,'25,2% (2 a 5 anos)'],[22.4,'22,4% (5 a 8 anos)'],[19.6,'19,6% (mais de 8 anos)']].map(([v,l])=>`<option value="${v}" ${+F.t===v?'selected':''}>${l}</option>`).join('')}</select></label>
+    </form>
+    <div class="kpis" style="margin:12px 0 0">${kpi('Líquido por ano em '+F.x,eur0(fc.net),'depois de impostos','up')}${kpi('Líquido por mês',eur0(fc.net/12))}${kpi('Carteira em '+F.x,eur0(fc.fv),fc.n+' meses de investimento')}${kpi('Total investido',eur0(fc.basis),'mais-valia '+eur0(fc.fv-fc.basis))}${kpi('Retirada bruta (4%)',eur0(fc.gross))}${kpi('Imposto estimado',eur0(fc.tax),(fc.gf*100).toFixed(0)+'% de cada venda é ganho')}</div>
+    <div class="ch" style="margin-top:12px"><canvas id="c11"></canvas></div>
+    <h2 style="margin-top:14px">Líquido por ano consoante o investimento mensal e a taxa</h2><div class="scroll"><table>
+      <tr><th>Investimento mensal</th><th class="n">Carteira em ${F.x}</th><th class="n">28%</th><th class="n">25,2%</th><th class="n">22,4%</th><th class="n">19,6%</th></tr>
+      ${ys.map(y=>{const b=fireCalc(F,V0,B0,y);return`<tr${y===F.y?' style="font-weight:600"':''}><td>${eur0(y)}</td><td class="n">${eur0(b.fv)}</td>${[28,25.2,22.4,19.6].map(t=>`<td class="n">${eur0(fireCalc({...F,t},V0,B0,y).net)}</td>`).join('')}</tr>`}).join('')}
+    </table></div>
+    <p class="note">Pressupostos: parte da carteira atual (${eur0(V0)}, com base de custo ${eur0(B0)}) e investe Y no fim de cada mês até 1 de janeiro de X. O retorno é real (já sem inflação), por isso os valores estão em euros de hoje. A regra dos 4% assume retirar 4% do valor da carteira por ano, pensada para cerca de 30 anos; para reformas mais longas é comum usar 3 a 3,5%. O imposto incide só sobre a parte de cada venda que é mais-valia (aproximação proporcional; vender os lotes mais antigos primeiro pode dar um pouco mais de imposto). Se estas vendas forem ETFs de distribuição, os dividendos pagam 28%. É uma estimativa, não aconselhamento fiscal ou financeiro.</p></div>
+  <div class="card"><h2>${editT?'Editar compra':'Nova compra'}</h2>
+    <form onsubmit="return saveTrade(event)">
+      <label>ISIN<input id="t_i" value="${ed.isin}" required style="width:150px" maxlength="12"></label>
+      <label>Bolsa<input id="t_x" value="${ed.exch}" placeholder="ex: Xetra, Euronext" style="width:140px"></label>
+      <label>Ticker<input id="t_s" value="${ed.sym}" style="width:110px"></label>
+      <label>Nome<input id="t_n" value="${ed.name}"></label>
+      <label>Tipo<select id="t_t"><option value="etf" ${ed.type==='etf'?'selected':''}>ETF</option><option value="acao" ${ed.type==='acao'?'selected':''}>Ação</option></select></label>
+      <label>Data e hora<input type="datetime-local" id="t_d" value="${ed.date}" required></label>
+      <label>Onde comprou<input id="t_b" value="${ed.broker}" style="width:110px"></label>
+      <label>Quantidade<input type="number" step="any" id="t_q" value="${ed.qty}" required style="width:100px"></label>
+      <label>Preço unitário (€)<input type="number" step="any" id="t_p" value="${ed.price}" required style="width:120px"></label>
+      <label>Taxas (€)<input type="number" step="any" id="t_f" value="${ed.fees}" style="width:90px"></label>
+      <button type="button" class="b g" onclick="getQuote()">Obter preço atual</button>
+      <button class="b">${editT?'Guardar':'Adicionar à carteira'}</button>${editT?'<button type="button" class="b g" onclick="editT=null;r3()">Cancelar</button>':''}
+    </form><div id="t_msg" class="note"></div></div>
+  <div class="card"><h2>Posições</h2><div class="scroll"><table>
+    <tr><th>Nome</th><th>ISIN</th><th>Tipo</th><th class="n">Qtd</th><th class="n">Preço médio</th><th class="n">Investido</th><th class="n">Valor atual</th><th class="n">+/-</th></tr>
+    ${H.map(h=>`<tr><td>${h.name||h.sym||'—'}</td><td>${h.isin}</td><td>${h.type==='etf'?'ETF':'Ação'}</td><td class="n">${+h.qty.toFixed(6)}</td><td class="n">${eur(h.avg)}</td><td class="n">${eur(h.cost)}</td>
+      <td class="n">${eur(h.val)}${h.live?'':'*'}</td><td class="n ${h.val>=h.cost?'up':'dn'}">${eur(h.val-h.cost)}</td></tr>`).join('')||'<tr><td colspan="8" class="note">Sem posições.</td></tr>'}
+  </table></div><p class="note">* sem preço atual: mostrado o valor investido. Preços de mercado vêm do Yahoo Finance e podem ter atraso.</p></div>
+  <div class="card"><h2>Compras</h2><div class="scroll"><table>
+    <tr><th>Data</th><th>Nome / ISIN</th><th>Onde</th><th class="n">Qtd</th><th class="n">Preço</th><th class="n">Taxas</th><th></th></tr>
+    ${tr.map(t=>`<tr><td>${t.date.replace('T',' ')}</td><td>${t.name||t.sym||''} <span class="note">${t.isin}</span></td><td>${t.broker}</td><td class="n">${t.qty}</td><td class="n">${eur(t.price)}</td><td class="n">${eur(t.fees)}</td>
+      <td><button class="b g s" onclick="editT='${t.id}';r3();scrollTo(0,300)">Editar</button> <button class="b g s" onclick="delTrade('${t.id}')">Apagar</button></td></tr>`).join('')||'<tr><td colspan="7" class="note">Sem compras registadas.</td></tr>'}
+  </table></div></div>`;
+  const ts=S.trades.filter(t=>tFilter==='all'||t.type===tFilter).sort((a,b)=>a.date.localeCompare(b.date));let c=0;
+  draw('c5',{type:'line',data:{labels:ts.map(t=>t.date.slice(0,10)),datasets:[{label:'€',data:ts.map(t=>+(c+=t.qty*t.price+(t.fees||0)).toFixed(2)),borderColor:'#e0a345',backgroundColor:'rgba(224,163,69,.15)',fill:true,stepped:true}]},
+    options:{plugins:{legend:{display:false},tooltip:{callbacks:{label:x=>eur(x.raw)}}},scales:{y:{ticks:{callback:v=>eur0(v)}}}}});
+  draw('c6',{type:'doughnut',data:{labels:H.map(h=>h.name||h.isin),datasets:[{data:H.map(h=>+h.val.toFixed(2)),backgroundColor:PAL,borderWidth:0}]},
+    options:{plugins:{tooltip:{callbacks:{label:x=>x.label+': '+eur(x.raw)}}}}});
+  draw('c10',{type:'bar',data:{labels:mset.map(MN),datasets:[{data:mset.map(m=>+sum(TT.filter(t=>t.date.slice(0,7)===m).map(t=>t.qty*t.price+(t.fees||0))).toFixed(2)),backgroundColor:'#e0a345'}]},
+    options:{plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>eur(c.raw)}}},scales:{y:{ticks:{callback:v=>eur0(v)}}}}});
+  {const now=new Date(),yrs=[];for(let y=now.getFullYear();y<=F.x;y++)yrs.push(y);
+   const pts=yrs.map(y=>fireCalc({...F,x:y},V0,B0,F.y));
+   draw('c11',{type:'line',data:{labels:yrs,datasets:[{label:'Carteira projetada',data:pts.map(q=>+q.fv.toFixed(0)),borderColor:'#3cc5bd',backgroundColor:'rgba(60,197,189,.15)',fill:true,tension:.25},
+     {label:'Total investido',data:pts.map(q=>+q.basis.toFixed(0)),borderColor:'#e0a345',borderDash:[6,4],pointRadius:0}]},
+     options:{plugins:{tooltip:{callbacks:{label:c=>c.dataset.label+': '+eur(c.raw)}}},scales:{y:{ticks:{callback:v=>eur0(v)}}}}})}
+}
+function saveTrade(ev){ev.preventDefault();
+  const o={id:editT||uid(),isin:$('#t_i').value.trim().toUpperCase(),exch:$('#t_x').value,sym:$('#t_s').value.trim(),name:$('#t_n').value,type:$('#t_t').value,
+    date:$('#t_d').value,broker:$('#t_b').value,qty:+$('#t_q').value,price:+$('#t_p').value,fees:+$('#t_f').value||0};
+  if(editT)S.trades=S.trades.map(x=>x.id===editT?o:x);else S.trades.push(o);editT=null;save();toast('Compra guardada');return false}
+function delTrade(id){if(confirm('Apagar esta compra?')){S.trades=S.trades.filter(x=>x.id!==id);save()}}
+async function getQuote(){const isin=$('#t_i').value.trim();if(!isin)return;$('#t_msg').textContent='A obter preço…';
+  const q=await call('/quote?q='+encodeURIComponent(isin)+'&ex='+encodeURIComponent($('#t_x').value));
+  if(!q||q.error){$('#t_msg').textContent='Não foi possível obter o preço. Preenche à mão.';return}
+  $('#t_s').value=q.symbol;if(q.name&&!$('#t_n').value)$('#t_n').value=q.name;if(q.exchange&&!$('#t_x').value)$('#t_x').value=q.exchange;
+  $('#t_p').value=q.price;$('#t_msg').textContent=`${q.symbol} · ${q.exchange||''} · ${q.price} ${q.currency}`+(q.currency!=='EUR'?' — atenção: não é EUR, converte antes de guardar.':'')}
+async function refreshPrices(){let n=0;
+  for(const h of holdings()){if(!h.sym)continue;const q=await call('/quote?sym='+encodeURIComponent(h.sym));if(q&&q.price){S.prices[h.isin]={p:q.price,cur:q.currency,t:Date.now()};n++}}
+  if(n){save();toast(n+' preços atualizados')}else toast('Sem preços (verifica o ticker e o SYNC/PIN)')}
+
+/* ---------- Cloudflare ---------- */
+function ensureApi(){if(WORKER_URL)meta.api=WORKER_URL.trim().replace(/\/$/,'');if(!meta.api){const u=prompt('URL do teu Worker Cloudflare (ex: https://financas.o-teu-nome.workers.dev):');if(!u)return false;meta.api=u.trim().replace(/\/$/,'');saveMeta()}return true}
+async function call(path,opt={},forcePin){
+  if(!ensureApi())return null;
+  let pin=forcePin||sessionStorage.getItem('pin');if(!pin){pin=prompt('PIN:');if(!pin)return null}
+  try{const r=await fetch(meta.api+path,{...opt,headers:{...(opt.headers||{}),'X-Pin':pin}});
+    if(r.status===401){sessionStorage.removeItem('pin');toast('PIN errado');return null}
+    sessionStorage.setItem('pin',pin);return await r.json()}
+  catch(e){toast('Erro de ligação ao Worker');return null}}
+async function sync(){
+  const pin=prompt('PIN para sincronizar:');if(!pin)return;
+  const remote=await call('/data',{},pin);if(remote===null&&!sessionStorage.getItem('pin'))return;
+  const last=meta.last||0,rNew=remote&&remote.updatedAt>last,lNew=S.updatedAt>last;let dir;
+  if(!rNew&&!lNew&&remote){toast('Já está tudo sincronizado');return}
+  if(rNew&&lNew)dir=confirm('Há alterações aqui e na cloud.\nOK = usar a versão da cloud (perde as alterações locais).\nCancelar = enviar a versão local (a da cloud fica no histórico).')?'pull':'push';
+  else dir=rNew?'pull':'push';
+  if(dir==='pull'){S=remote;localStorage.setItem(KEY,JSON.stringify(S));meta.last=S.updatedAt;saveMeta();render();toast('Dados recebidos da cloud')}
+  else{if(!S.updatedAt)S.updatedAt=Date.now();localStorage.setItem(KEY,JSON.stringify(S));
+    const r=await call('/data',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(S)});
+    if(r&&r.ok){meta.last=S.updatedAt;saveMeta();toast('Enviado para a cloud')}}}
+async function hist(){const d=$('#dlg');const ks=await call('/history');if(!ks)return;
+  d.innerHTML=`<h2>Histórico de versões</h2><div style="max-height:50vh;overflow:auto">${ks.map(k=>`<div class="f" style="justify-content:space-between;padding:4px 0"><span>${new Date(+k.slice(2)).toLocaleString('pt-PT')}</span><button class="b g s" onclick="restore('${k}')">Restaurar</button></div>`).join('')||'<p class="note">Ainda sem versões.</p>'}</div><p><button class="b g" onclick="$('#dlg').close()">Fechar</button></p>`;d.showModal()}
+async function restore(k){if(!confirm('Substituir os dados locais por esta versão?'))return;
+  const r=await call('/data?v='+encodeURIComponent(k));if(r){S=r;S.updatedAt=Date.now();save();$('#dlg').close();toast('Versão restaurada. Carrega SYNC para a enviar.')}}
+
+function setApi(v){meta.api=v.trim().replace(/\/$/,'');saveMeta();toast('URL guardado')}
+function exportData(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,1)],{type:'application/json'}));a.download='financas-'+today()+'.json';a.click()}
+function importData(f){if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.cats||!d.banks)throw 0;if(!confirm('Substituir os dados atuais pelos do ficheiro?'))return;S=d;save();toast('Dados importados')}catch(e){toast('Ficheiro inválido')}};r.readAsText(f)}
+function render(){r1();r2();r3();r4()}
+render();
+</script>
+</body>
+</html>
