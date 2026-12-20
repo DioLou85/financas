@@ -260,13 +260,14 @@ function r2(){
       <label style="flex:1;min-width:160px">Descrição (opcional)<input id="n_${b.id}" value="${cur?(x.n||''):''}"></label></div>`}).join('')}
       <div class="f" style="width:100%"><strong style="width:130px">Investimentos</strong>
       <label>Ações (€)<input type="number" step="0.01" id="a_s" value="${src.stocks||0}"></label>
-      <label>ETFs (€)<input type="number" step="0.01" id="a_e" value="${src.etfs||0}"></label></div>
+      <label>ETFs (€)<input type="number" step="0.01" id="a_e" value="${src.etfs||0}"></label>
+      <label style="flex:1;min-width:160px">Nota investimentos (opcional)<input id="a_n" value="${cur?(cur.invN||''):''}"></label></div>
       <div style="width:100%"><button class="b">Guardar mês</button> </div>
     </form></div>
   <div class="card"><h2>Histórico</h2><div class="scroll"><table>
     <tr><th>Mês</th><th class="n">Bancos</th><th class="n">Ações</th><th class="n">ETFs</th><th class="n">Total</th><th class="n">Δ total</th><th>Notas</th><th></th></tr>
     ${ks.slice().reverse().map(k=>{const a=S.assets[k],i=ks.indexOf(k),d=i?mTot(a,'all')-mTot(S.assets[ks[i-1]],'all'):null;
-      const notes=S.banks.map(b=>a.banks[b.id]?.n?b.name+': '+a.banks[b.id].n:'').filter(Boolean).join(' | ');
+      const notes=S.banks.map(b=>a.banks[b.id]?.n?b.name+': '+a.banks[b.id].n:'').filter(Boolean).concat(a.invN?['Investimentos: '+a.invN]:[]).join(' | ');
       return`<tr><td>${MN(k)}</td><td class="n">${eur(bankTot(a))}</td><td class="n">${eur(a.stocks)}</td><td class="n">${eur(a.etfs)}</td><td class="n">${eur(mTot(a,'all'))}</td>
       <td class="n ${d>=0?'up':'dn'}">${d===null?'—':(d>=0?'+':'')+eur(d)}</td><td>${notes}</td>
       <td><button class="b g s" onclick="aM='${k}';r2();scrollTo(0,400)">Editar</button> <button class="b g s" onclick="delAsset('${k}')">Apagar</button></td></tr>`}).join('')||'<tr><td colspan="8" class="note">Ainda sem registos.</td></tr>'}
@@ -282,7 +283,7 @@ function r2(){
 }
 function saveAsset(ev){ev.preventDefault();const m=$('#a_m').value;if(!m)return false;aM=m;const banks={};
   S.banks.forEach(b=>banks[b.id]={o:+$('#o_'+b.id).value,p:+$('#p_'+b.id).value,n:$('#n_'+b.id).value});
-  S.assets[m]={banks,stocks:+$('#a_s').value,etfs:+$('#a_e').value};save();toast('Mês guardado');return false}
+  S.assets[m]={banks,stocks:+$('#a_s').value,etfs:+$('#a_e').value,invN:$('#a_n').value};save();toast('Mês guardado');return false}
 function delAsset(k){if(confirm('Apagar o registo de '+MN(k)+'?')){delete S.assets[k];save()}}
 function addBank(ev){ev.preventDefault();const n=$('#bk_n').value.trim();if(n){S.banks.push({id:uid(),name:n});save();toast('Conta criada')}return false}
 function upBank(id,v){v=v.trim();if(!v)return r4();S.banks.find(b=>b.id===id).name=v;save()}
@@ -424,7 +425,9 @@ async function getQuote(){const isin=$('#t_i').value.trim();if(!isin)return;$('#
   $('#t_s').value=q.symbol;if(q.name&&!$('#t_n').value)$('#t_n').value=q.name;if(q.exchange&&!$('#t_x').value)$('#t_x').value=q.exchange;
   $('#t_p').value=q.price;$('#t_msg').textContent=`${q.symbol} · ${q.exchange||''} · ${q.price} ${q.currency}`+(q.currency!=='EUR'?' — atenção: não é EUR, converte antes de guardar.':'')}
 async function refreshPrices(){let n=0;
-  for(const h of holdings()){if(!h.sym)continue;const q=await call('/quote?sym='+encodeURIComponent(h.sym));if(q&&q.price){S.prices[h.isin]={p:q.price,cur:q.currency,t:Date.now()};n++}}
+  for(const h of holdings()){if(!h.sym)continue;const q=await call('/quote?sym='+encodeURIComponent(h.sym));if(!(q&&q.price))continue;let p=q.price;
+    if(q.currency&&q.currency!=='EUR'){const fx=await call('/quote?sym='+encodeURIComponent('EUR'+q.currency+'=X'));if(!(fx&&fx.price))continue;p=p/fx.price}
+    S.prices[h.isin]={p,cur:'EUR',t:Date.now()};n++}
   if(n){save();toast(n+' preços atualizados')}else toast('Sem preços (verifica o ticker e o SYNC/PIN)')}
 
 /* ---------- Cloudflare ---------- */
@@ -454,7 +457,13 @@ async function restore(k){if(!confirm('Substituir os dados locais por esta vers�
 
 function setApi(v){meta.api=v.trim().replace(/\/$/,'');saveMeta();toast('URL guardado')}
 function exportData(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,1)],{type:'application/json'}));a.download='financas-'+today()+'.json';a.click()}
-function importData(f){if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.cats||!d.banks)throw 0;if(!confirm('Substituir os dados atuais pelos do ficheiro?'))return;S=migrate(d);save();toast('Dados importados')}catch(e){toast('Ficheiro inválido')}};r.readAsText(f)}
+function mergeData(d){
+  (d.banks||[]).forEach(b=>{if(!S.banks.some(x=>x.id===b.id))S.banks.push(b)});
+  Object.entries(d.assets||{}).forEach(([m,a])=>{const c=S.assets[m]||(S.assets[m]={banks:{},stocks:0,etfs:0});
+    Object.assign(c.banks,a.banks);if('stocks' in a)c.stocks=a.stocks;if('etfs' in a)c.etfs=a.etfs;if(a.invN)c.invN=a.invN});
+  (d.trades||[]).forEach(t=>{if(!S.trades.some(x=>x.id===t.id))S.trades.push(t)});
+  S.banks=S.banks.filter(b=>!(['b1','b2'].includes(b.id)&&/^Banco \d$/.test(b.name)&&!Object.values(S.assets).some(a=>a.banks[b.id])))}
+function importData(f){if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(d.merge){if(!confirm('Juntar estes dados aos que já tens? O que existe não é apagado (um mês já registado é atualizado).'))return;mergeData(d);save();toast('Dados juntados');return}if(!d.cats||!d.banks)throw 0;if(!confirm('Substituir os dados atuais pelos do ficheiro?'))return;S=migrate(d);save();toast('Dados importados')}catch(e){toast('Ficheiro inválido')}};r.readAsText(f)}
 function render(){r1();r2();r3();r4()}
 render();
 </script>
