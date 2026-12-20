@@ -83,9 +83,12 @@ const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';setT
 const WORKER_URL='https://financas.diogoplour.workers.dev';
 const KEY='fin_state_v1';
 const DEF=()=>({updatedAt:0,
-  cats:[['Supermercado','variavel',400],['Consultas','variavel',0],['Terapia da fala','mensal',0],['Eletricidade','mensal',0],['Água','mensal',0],['IMI','anual',0],['Seguro de saúde','mensal',0],['Seguro do carro','anual',0]].map(([name,freq,budget])=>({id:uid(),name,freq,budget})),
+  cats:[['Supermercado','mes',400],['Consultas','mes',0],['Terapia da fala','mes',0],['Eletricidade','mes',0],['Água','mes',0],['IMI','ano',0],['Seguro de saúde','mes',0],['Seguro do carro','ano',0]].map(([name,per,budget])=>({id:uid(),name,per,budget})),
   exp:[],banks:[{id:'b1',name:'Banco 1'},{id:'b2',name:'Banco 2'}],assets:{},trades:[],prices:{}});
-let S=JSON.parse(localStorage.getItem(KEY)||'null')||DEF();
+function migrate(d){const old={};
+  (d.cats||[]).forEach(c=>{if(!c.per){old[c.id]=c.freq;if(c.freq==='anual'){c.per='ano';c.budget=(+c.budget||0)*12}else c.per='mes';delete c.freq}});
+  (d.exp||[]).forEach(e=>{if(!e.per)e.per=old[e.cat]==='anual'?'ano':((d.cats||[]).find(c=>c.id===e.cat)?.per||'mes')});return d}
+let S=migrate(JSON.parse(localStorage.getItem(KEY)||'null')||DEF());
 let meta=JSON.parse(localStorage.getItem('fin_meta')||'{}');
 const saveMeta=()=>localStorage.setItem('fin_meta',JSON.stringify(meta));
 function save(){S.updatedAt=Date.now();localStorage.setItem(KEY,JSON.stringify(S));render()}
@@ -100,87 +103,113 @@ $('#nav').onclick=e=>{const t=e.target.dataset.t;if(!t)return;
   e.target.classList.add('on');$('#'+t).classList.add('on');render()};
 
 /* ---------- TAB 1: despesas ---------- */
-let selM=nowYM(),editE=null;
+const D=864e5,PK={sem:'semana',mes:'mês',ano:'ano'};
+const ymd=s=>{const[y,m,d]=s.slice(0,10).split('-').map(Number);return Date.UTC(y,m-1,d)};
+const mon=t=>t-((new Date(t).getUTCDay()+6)%7)*D;
+const mi=t=>{const d=new Date(t);return d.getUTCFullYear()*12+d.getUTCMonth()};
+const miStart=i=>Date.UTC(Math.floor(i/12),i%12,1);
+const miKey=i=>Math.floor(i/12)+'-'+String(i%12+1).padStart(2,'0');
+const vstart=(k,t)=>k==='sem'?mon(t):k==='mes'?miStart(mi(t)):Date.UTC(new Date(t).getUTCFullYear(),0,1);
+const vend=(k,a)=>k==='sem'?a+7*D:k==='mes'?miStart(mi(a)+1):Date.UTC(new Date(a).getUTCFullYear()+1,0,1);
+const vstep=(k,a,n)=>k==='sem'?a+7*D*n:k==='mes'?miStart(mi(a)+n):Date.UTC(new Date(a).getUTCFullYear()+n,0,1);
+const isoWeek=t=>{const dn=(new Date(t).getUTCDay()+6)%7,th=t-dn*D+3*D,y=new Date(th).getUTCFullYear();return Math.floor((th-Date.UTC(y,0,1))/D/7)+1};
+const fd=t=>new Date(t).toLocaleDateString('pt-PT',{day:'numeric',month:'short',timeZone:'UTC'});
+const vlabel=(k,a)=>k==='sem'?`Semana ${isoWeek(a)} · ${fd(a)} a ${fd(a+6*D)} ${new Date(a+3*D).getUTCFullYear()}`:k==='mes'?new Date(a).toLocaleDateString('pt-PT',{month:'long',year:'numeric',timeZone:'UTC'}):String(new Date(a).getUTCFullYear());
+const yearBud=c=>(+c.budget||0)*(c.per==='sem'?52:c.per==='ano'?1:12);
+const viewBud=(c,k)=>yearBud(c)/(k==='sem'?52:k==='mes'?12:1);
+function span(e){const t=ymd(e.date);
+  if(e.per==='sem'){const a=mon(t);return{a,b:a+7*D,mu:false}}
+  const m=mi(t),n=e.per==='ano'?12:1;return{a:miStart(m),b:miStart(m+n),mu:true,m0:m,n}}
+function share(e,va,vb,k){const s=span(e);
+  if(s.mu&&k!=='sem'){const v0=mi(va),v1=mi(vb-1)+1;return Math.max(0,Math.min(s.m0+s.n,v1)-Math.max(s.m0,v0))/s.n}
+  return Math.max(0,Math.min(s.b,vb)-Math.max(s.a,va))/(s.b-s.a)}
 function monthly(){const m={};const add=(k,c,v)=>{(m[k]??={});m[k][c]=(m[k][c]||0)+v};
-  for(const e of S.exp){const c=S.cats.find(x=>x.id===e.cat);if(!c)continue;const k=e.date.slice(0,7);
-    if(c.freq==='anual')for(let i=0;i<12;i++)add(shift(k,i),c.id,e.amount/12);else add(k,c.id,e.amount)}
+  for(const e of S.exp){if(!S.cats.some(x=>x.id===e.cat))continue;const s=span(e);
+    if(s.mu){for(let i=0;i<s.n;i++)add(miKey(s.m0+i),e.cat,e.amount/s.n)}
+    else{for(let d=0;d<7;d++)add(miKey(mi(s.a+d*D)),e.cat,e.amount/7)}}
   return m}
+let pv={k:'mes',t:vstart('mes',Date.now())},editE=null;
+const setView=k=>{pv={k,t:vstart(k,Date.now())};r1()};
+const navView=n=>{pv.t=vstep(pv.k,pv.t,n);r1()};
+const catPer=id=>{const c=S.cats.find(x=>x.id===id);if(c)$('#e_p').value=c.per};
 function r1(){
-  const M=monthly(),mm=M[selM]||{},tot=sum(Object.values(mm)),bud=sum(S.cats.map(c=>+c.budget||0));
-  const all=Object.keys(M).filter(k=>k<=nowYM()).sort(),first=all[0];
-  const nm=first?(()=>{let n=0,k=first;while(k<=nowYM()){n++;k=shift(k,1)}return n})():1;
-  const avgOf=id=>sum(all.map(k=>M[k][id]||0))/nm;
-  const avgTot=sum(S.cats.map(c=>avgOf(c.id)));
-  const win=Array.from({length:12},(_,i)=>shift(nowYM(),i-11)).filter(k=>!first||k>=first);
-  const tots=win.map(k=>sum(Object.values(M[k]||{})));
-  const avg12=tots.length?sum(tots)/tots.length:0;
-  let hi=null,lo=null;win.forEach((k,i)=>{if(tots[i]>0){if(!hi||tots[i]>hi.v)hi={k,v:tots[i]};if(!lo||tots[i]<lo.v)lo={k,v:tots[i]}}});
-  const prevT=sum(Object.values(M[shift(selM,-1)]||{})),d1=tot-prevT,pc1=prevT?d1/prevT*100:0;
+  const M=monthly(),k=pv.k,va=pv.t,vb=vend(k,va);
+  const rows=S.cats.map(c=>{const b=viewBud(c,k),a=sum(S.exp.filter(e=>e.cat===c.id).map(e=>e.amount*share(e,va,vb,k)));return{c,b,a,d:b-a,over:b>0&&a>b+.005}});
+  const tb=sum(rows.map(r=>r.b)),ta=sum(rows.map(r=>r.a)),td=tb-ta,pct=tb>0?ta/tb*100:0,overAll=tb>0&&ta>tb+.005;
+  const ents=S.exp.filter(e=>share(e,va,vb,k)>.0001).sort((a,b)=>b.date.localeCompare(a.date));
+  const all=Object.keys(M).filter(x=>x<=nowYM()).sort(),first=all[0];
+  const nm=first?(()=>{let n=0,x=first;while(x<=nowYM()){n++;x=shift(x,1)}return n})():1;
+  const avgOf=id=>sum(all.map(x=>M[x][id]||0))/nm;
+  const win=Array.from({length:12},(_,i)=>shift(nowYM(),i-11)).filter(x=>!first||x>=first);
+  const tots=win.map(x=>sum(Object.values(M[x]||{}))),avg12=tots.length?sum(tots)/tots.length:0;
+  let hi=null,lo=null;win.forEach((x,i)=>{if(tots[i]>0){if(!hi||tots[i]>hi.v)hi={k:x,v:tots[i]};if(!lo||tots[i]<lo.v)lo={k:x,v:tots[i]}}});
+  const pa=vstep(k,va,-1),pb=vend(k,pa),prevT=sum(S.exp.filter(e=>S.cats.some(c=>c.id===e.cat)).map(e=>e.amount*share(e,pa,pb,k))),d1=ta-prevT,pc1=prevT?d1/prevT*100:0;
   const catAvg=S.cats.map(c=>({n:c.name,v:avgOf(c.id)})).sort((a,b)=>b.v-a.v),totAvg=sum(catAvg.map(x=>x.v));
-  const over=S.cats.filter(c=>c.budget>0&&(mm[c.id]||0)>c.budget),nob=S.cats.filter(c=>!(c.budget>0));
-  const ann=sum(S.cats.filter(c=>c.freq==='anual').map(c=>avgOf(c.id)));
-  const sg1=[];
+  const totBudM=sum(S.cats.map(c=>yearBud(c)/12)),ann=sum(S.cats.filter(c=>c.per==='ano').map(c=>yearBud(c)/12));
+  const nob=S.cats.filter(c=>!(c.budget>0)),overs=rows.filter(r=>r.over),sg1=[];
+  if(overs.length)sg1.push(`Acima do orçamento neste período: ${overs.map(r=>`${r.c.name} (+${eur(-r.d)})`).join(', ')}.`);
   if(totAvg>0&&catAvg[0].v>0)sg1.push(`<b>${catAvg[0].n}</b> pesa ${(catAvg[0].v/totAvg*100).toFixed(0)}% da tua despesa média. Cortar 10% poupa cerca de ${eur(catAvg[0].v*12*.1)} por ano.`);
-  if(ann>0)sg1.push(`As despesas anuais custam ${eur(ann)} por mês. Reserva esse valor todos os meses para não seres apanhado de surpresa.`);
-  if(over.length)sg1.push(`Acima do orçamento em ${MN(selM)}: ${over.map(c=>c.name).join(', ')}.`);
-  if(nob.length)sg1.push(`Sem orçamento definido: ${nob.map(c=>c.name).join(', ')}. Define-os no separador Gestão.`);
-  if(totAvg>0&&bud>0&&bud<totAvg*.9)sg1.push(`O orçamento total (${eur(bud)}) é inferior à tua média real (${eur(totAvg)}). Ajusta o orçamento ou reduz gastos.`);
-  const ed=editE&&S.exp.find(x=>x.id===editE)||{date:today(),cat:S.cats[0]?.id,amount:'',note:''};
-  const list=S.exp.filter(e=>e.date.slice(0,7)===selM||(S.cats.find(c=>c.id===e.cat)?.freq==='anual'&&false)).sort((a,b)=>b.date.localeCompare(a.date));
+  if(ann>0)sg1.push(`Os orçamentos anuais equivalem a ${eur(ann)} por mês. Reserva esse valor todos os meses para não seres apanhado de surpresa.`);
+  if(nob.length)sg1.push(`Sem orçamento definido: ${nob.map(c=>c.name).join(', ')}. Define-o no separador Gestão.`);
+  if(totAvg>0&&totBudM>0&&totBudM<totAvg*.9)sg1.push(`O orçamento total (${eur(totBudM)} por mês) é inferior à tua média real (${eur(totAvg)}). Ajusta o orçamento ou reduz gastos.`);
+  const ed=editE&&S.exp.find(x=>x.id===editE)||{date:today(),cat:S.cats[0]?.id,per:S.cats[0]?.per||'mes',amount:'',note:''};
+  const ms=Array.from({length:12},(_,i)=>shift(nowYM(),i-11));
   $('#t1').innerHTML=`
   <div class="card"><div class="f">
-    <label>Mês<input type="month" value="${selM}" onchange="selM=this.value||nowYM();r1()"></label>
-    <span class="note">Despesas anuais são repartidas por 12 meses a partir do mês do pagamento.</span></div></div>
-  <div class="kpis">
-    <div class="kpi"><small>Gasto no mês</small><b>${eur(tot)}</b></div>
-    <div class="kpi"><small>Orçamento mensal</small><b>${eur(bud)}</b></div>
-    <div class="kpi"><small>Diferença</small><b class="${bud-tot<0?'dn':'up'}">${eur(bud-tot)}</b></div>
-    <div class="kpi"><small>Média mensal (histórico)</small><b>${eur(avgTot)}</b></div></div>
+    ${[['sem','Semana'],['mes','Mês'],['ano','Ano']].map(([x,l])=>`<button class="b s ${k===x?'':'g'}" onclick="setView('${x}')">${l}</button>`).join('')}
+    <button class="b g s" onclick="navView(-1)" aria-label="Período anterior">‹</button>
+    <strong style="min-width:230px;text-align:center">${vlabel(k,va)}</strong>
+    <button class="b g s" onclick="navView(1)" aria-label="Período seguinte">›</button>
+    <button class="b g s" onclick="setView('${k}')">Hoje</button></div></div>
+  <div class="kpis">${kpi('Orçamento do período',eur(tb))}${kpi('Gasto real',eur(ta),'',overAll?'dn':'up')}${kpi(td>=0?'Ainda disponível':'Acima do orçamento',eur(Math.abs(td)),'',overAll?'dn':'up')}${kpi('Utilização do orçamento',tb>0?pct.toFixed(0)+'%':'—','',overAll?'dn':'up')}</div>
+  <div class="card"><h2>Orçamento e gasto real por tipo</h2><div class="scroll"><table>
+    <tr><th>Tipo</th><th>Orçamento definido</th><th class="n">Orçamento no período</th><th class="n">Real no período</th><th class="n">Diferença</th><th>Estado</th></tr>
+    ${rows.map(r=>{const cl=r.b>0?(r.over?'dn':'up'):'';return`<tr><td>${r.c.name}</td><td>${eur(r.c.budget||0)} / ${PK[r.c.per]}</td><td class="n">${eur(r.b)}</td><td class="n ${cl}">${eur(r.a)}</td>
+      <td class="n ${cl}">${r.b>0?(r.d>=0?'sobra '+eur(r.d):'excede '+eur(-r.d)):'—'}</td>
+      <td style="min-width:130px"><div class="bar"><i class="${r.over?'over':''}" style="width:${r.b>0?Math.min(100,r.a/r.b*100):0}%"></i></div><span class="${cl}" style="font-size:12px">${r.b>0?(r.over?'Acima do orçamento':'Dentro do orçamento'):'Sem orçamento'}</span></td></tr>`}).join('')}
+    <tr style="font-weight:600"><td>Total</td><td></td><td class="n">${eur(tb)}</td><td class="n ${tb>0?(overAll?'dn':'up'):''}">${eur(ta)}</td><td class="n ${tb>0?(overAll?'dn':'up'):''}">${tb>0?(td>=0?'sobra '+eur(td):'excede '+eur(-td)):'—'}</td><td></td></tr>
+  </table></div><p class="note">Os orçamentos em semana ou ano são convertidos para o período que estás a ver (ex.: 600 € por ano = 50 € por mês). Valores pagos de uma vez, como o seguro do carro, são repartidos pelo período a que se referem. Define os tipos e orçamentos no separador Gestão.</p></div>
+  <div class="row">
+    <div class="card"><h2>Orçamento vs real neste período</h2><div class="ch"><canvas id="c12"></canvas></div></div>
+    <div class="card"><h2>Distribuição do gasto no período</h2><div class="ch"><canvas id="c2"></canvas></div></div></div>
+  <div class="kpis">${kpi('Média dos últimos 12 meses',eur(avg12))}${kpi('Projeção anual',eur(avg12*12))}${kpi('Mês mais caro',hi?eur(hi.v):'—',hi&&MN(hi.k))}${kpi('Mês mais barato',lo?eur(lo.v):'—',lo&&MN(lo.k))}${kpi('Face ao período anterior',prevT?(d1>=0?'+':'')+eur(d1):'—',prevT?(pc1>=0?'+':'')+pc1.toFixed(0)+'%':'',d1>0?'dn':'up')}</div>
   <div class="row">
     <div class="card"><h2>Últimos 12 meses por tipo</h2><div class="ch"><canvas id="c1"></canvas></div></div>
-    <div class="card"><h2>Distribuição em ${MN(selM)}</h2><div class="ch"><canvas id="c2"></canvas></div></div></div>
-  <div class="kpis">${kpi('Média dos últimos 12 meses',eur(avg12))}${kpi('Projeção anual',eur(avg12*12))}${kpi('Mês mais caro',hi?eur(hi.v):'—',hi&&MN(hi.k))}${kpi('Mês mais barato',lo?eur(lo.v):'—',lo&&MN(lo.k))}${kpi('Face ao mês anterior',prevT?(d1>=0?'+':'')+eur(d1):'—',prevT?(pc1>=0?'+':'')+pc1.toFixed(0)+'%':'',d1>0?'dn':'up')}</div>
-  <div class="row"><div class="card"><h2>Média mensal por tipo</h2><div class="ch"><canvas id="c7"></canvas></div></div>
-    <div class="card"><h2>Total por mês e média</h2><div class="ch"><canvas id="c8"></canvas></div></div></div>
+    <div class="card"><h2>Total por mês e média</h2><div class="ch"><canvas id="c8"></canvas></div></div>
+    <div class="card"><h2>Média mensal por tipo</h2><div class="ch"><canvas id="c7"></canvas></div></div></div>
   ${ins(sg1)}
   <div class="card"><h2>${editE?'Editar despesa':'Nova despesa'}</h2>
     <form onsubmit="return saveExp(event)">
-      <label>Data<input type="date" id="e_d" value="${ed.date}" required></label>
-      <label>Tipo<select id="e_c">${S.cats.map(c=>`<option value="${c.id}" ${c.id===ed.cat?'selected':''}>${c.name} (${c.freq})</option>`).join('')}</select></label>
+      <label>Data (início do período)<input type="date" id="e_d" value="${ed.date}" required></label>
+      <label>Tipo<select id="e_c" onchange="catPer(this.value)">${S.cats.map(c=>`<option value="${c.id}" ${c.id===ed.cat?'selected':''}>${c.name}</option>`).join('')}</select></label>
+      <label>O valor refere-se a<select id="e_p">${['sem','mes','ano'].map(p=>`<option value="${p}" ${p===ed.per?'selected':''}>1 ${PK[p]}</option>`).join('')}</select></label>
       <label>Valor (€)<input type="number" step="0.01" id="e_a" value="${ed.amount}" required></label>
       <label>Nota<input id="e_n" value="${ed.note||''}"></label>
       <button class="b">${editE?'Guardar':'Adicionar'}</button>${editE?'<button type="button" class="b g" onclick="editE=null;r1()">Cancelar</button>':''}
-    </form></div>
-  <div class="card"><h2>Orçamento por tipo</h2><p class="note">Para adicionar ou editar tipos, usa o separador Gestão.</p><div class="scroll"><table>
-    <tr><th>Tipo</th><th>Frequência</th><th class="n">Orçamento/mês</th><th class="n">Em ${MN(selM)}</th><th>Utilização</th><th class="n">Média/mês</th></tr>
-    ${S.cats.map(c=>{const v=mm[c.id]||0,p=c.budget>0?Math.min(100,v/c.budget*100):0;
-      return`<tr><td>${c.name}</td><td>${c.freq}</td>
-      <td class="n">${eur(c.budget||0)}</td>
-      <td class="n">${eur(v)}</td><td><div class="bar"><i class="${c.budget>0&&v>c.budget?'over':''}" style="width:${p}%"></i></div></td>
-      <td class="n">${eur(avgOf(c.id))}</td></tr>`}).join('')}
-  </table></div></div>
-  <div class="card"><h2>Lançamentos de ${MN(selM)}</h2><div class="scroll"><table>
-    <tr><th>Data</th><th>Tipo</th><th class="n">Valor</th><th>Nota</th><th></th></tr>
-    ${list.map(e=>`<tr><td>${e.date}</td><td>${S.cats.find(c=>c.id===e.cat)?.name||'?'}</td><td class="n">${eur(e.amount)}</td><td>${e.note||''}</td>
-      <td><button class="b g s" onclick="editE='${e.id}';r1();scrollTo(0,0)">Editar</button> <button class="b g s" onclick="delExp('${e.id}')">Apagar</button></td></tr>`).join('')||'<tr><td colspan="5" class="note">Sem lançamentos neste mês.</td></tr>'}
+    </form><p class="note">Escolhe a que período o valor corresponde. Seguro do carro de 600 € pago de uma vez: «1 ano». Fatura da luz: «1 mês». Compras da semana: «1 semana».</p></div>
+  <div class="card"><h2>Lançamentos que contam neste período</h2><div class="scroll"><table>
+    <tr><th>Data</th><th>Tipo</th><th>Refere-se a</th><th class="n">Valor</th><th class="n">Neste período</th><th>Nota</th><th></th></tr>
+    ${ents.map(e=>`<tr><td>${e.date}</td><td>${S.cats.find(c=>c.id===e.cat)?.name||'?'}</td><td>1 ${PK[e.per]||'mês'}</td><td class="n">${eur(e.amount)}</td><td class="n">${eur(e.amount*share(e,va,vb,k))}</td><td>${e.note||''}</td>
+      <td><button class="b g s" onclick="editE='${e.id}';r1();scrollTo(0,0)">Editar</button> <button class="b g s" onclick="delExp('${e.id}')">Apagar</button></td></tr>`).join('')||'<tr><td colspan="7" class="note">Sem lançamentos neste período.</td></tr>'}
   </table></div></div>`;
-  const ms=Array.from({length:12},(_,i)=>shift(nowYM(),i-11));
-  draw('c1',{type:'bar',data:{labels:ms.map(MN),datasets:S.cats.map((c,i)=>({label:c.name,backgroundColor:PAL[i%PAL.length],data:ms.map(k=>+((M[k]||{})[c.id]||0).toFixed(2))}))},
-    options:{scales:{x:{stacked:true},y:{stacked:true,ticks:{callback:v=>eur0(v)}}},plugins:{tooltip:{callbacks:{label:c=>c.dataset.label+': '+eur(c.raw)}}}}});
-  const cs=S.cats.filter(c=>mm[c.id]>0);
-  draw('c2',{type:'doughnut',data:{labels:cs.map(c=>c.name),datasets:[{data:cs.map(c=>+mm[c.id].toFixed(2)),backgroundColor:cs.map(c=>PAL[S.cats.indexOf(c)%PAL.length]),borderWidth:0}]},
+  draw('c12',{type:'bar',data:{labels:rows.map(r=>r.c.name),datasets:[{label:'Orçamento',data:rows.map(r=>+r.b.toFixed(2)),backgroundColor:'#6b7f8a'},{label:'Real',data:rows.map(r=>+r.a.toFixed(2)),backgroundColor:rows.map(r=>r.b>0?(r.over?'#ef7a6c':'#5cc47e'):'#3cc5bd')}]},
+    options:{plugins:{tooltip:{callbacks:{label:c=>c.dataset.label+': '+eur(c.raw)}}},scales:{y:{ticks:{callback:v=>eur0(v)}}}}});
+  const cs=rows.filter(r=>r.a>0.005);
+  draw('c2',{type:'doughnut',data:{labels:cs.map(r=>r.c.name),datasets:[{data:cs.map(r=>+r.a.toFixed(2)),backgroundColor:cs.map(r=>PAL[S.cats.indexOf(r.c)%PAL.length]),borderWidth:0}]},
     options:{plugins:{tooltip:{callbacks:{label:c=>c.label+': '+eur(c.raw)}}}}});
+  draw('c1',{type:'bar',data:{labels:ms.map(MN),datasets:S.cats.map((c,i)=>({label:c.name,backgroundColor:PAL[i%PAL.length],data:ms.map(x=>+((M[x]||{})[c.id]||0).toFixed(2))}))},
+    options:{scales:{x:{stacked:true},y:{stacked:true,ticks:{callback:v=>eur0(v)}}},plugins:{tooltip:{callbacks:{label:c=>c.dataset.label+': '+eur(c.raw)}}}}});
   draw('c7',{type:'bar',data:{labels:catAvg.map(x=>x.n),datasets:[{data:catAvg.map(x=>+x.v.toFixed(2)),backgroundColor:PAL}]},
     options:{indexAxis:'y',plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>eur(c.raw)}}},scales:{x:{ticks:{callback:v=>eur0(v)}}}}});
-  draw('c8',{type:'line',data:{labels:ms.map(MN),datasets:[{label:'Total',data:ms.map(k=>+sum(Object.values(M[k]||{})).toFixed(2)),borderColor:'#3cc5bd',backgroundColor:'rgba(60,197,189,.15)',fill:true,tension:.25},
+  draw('c8',{type:'line',data:{labels:ms.map(MN),datasets:[{label:'Total',data:ms.map(x=>+sum(Object.values(M[x]||{})).toFixed(2)),borderColor:'#3cc5bd',backgroundColor:'rgba(60,197,189,.15)',fill:true,tension:.25},
     {label:'Média',data:ms.map(()=>+avg12.toFixed(2)),borderColor:'#e0a345',borderDash:[6,4],pointRadius:0}]},
     options:{plugins:{tooltip:{callbacks:{label:c=>c.dataset.label+': '+eur(c.raw)}}},scales:{y:{ticks:{callback:v=>eur0(v)}}}}});
 }
-function saveExp(ev){ev.preventDefault();const o={id:editE||uid(),date:$('#e_d').value,cat:$('#e_c').value,amount:+$('#e_a').value,note:$('#e_n').value};
-  if(editE)S.exp=S.exp.map(x=>x.id===editE?o:x);else S.exp.push(o);selM=o.date.slice(0,7);editE=null;save();return false}
+function saveExp(ev){ev.preventDefault();const o={id:editE||uid(),date:$('#e_d').value,cat:$('#e_c').value,amount:+$('#e_a').value,per:$('#e_p').value,note:$('#e_n').value};
+  if(editE)S.exp=S.exp.map(x=>x.id===editE?o:x);else S.exp.push(o);pv.t=vstart(pv.k,ymd(o.date));editE=null;save();return false}
 function delExp(id){if(confirm('Apagar este lançamento?')){S.exp=S.exp.filter(x=>x.id!==id);save()}}
 function setBud(id,v){S.cats.find(c=>c.id===id).budget=+v;save()}
-function addCat(ev){ev.preventDefault();S.cats.push({id:uid(),name:$('#n_n').value.trim(),freq:$('#n_f').value,budget:+$('#n_b').value});save();return false}
+function addCat(ev){ev.preventDefault();S.cats.push({id:uid(),name:$('#n_n').value.trim(),per:$('#n_p').value,budget:+$('#n_b').value});save();return false}
 function upCat(id,k,v){if(k==='name'){v=v.trim();if(!v)return r4()}S.cats.find(c=>c.id===id)[k]=v;save()}
 function delCat(id){const n=S.exp.filter(e=>e.cat===id).length;
   if(!confirm(n?`Apagar este tipo e os ${n} lançamentos associados?`:'Apagar este tipo?'))return;
@@ -271,17 +300,20 @@ function r4(){
     <button class="b g" onclick="setApi($('#api_u').value)">Guardar URL</button></div></div>
   <div class="card"><h2>Cópia de segurança</h2><p class="note">Descarrega os teus dados num ficheiro JSON ou importa uma cópia anterior.</p>
     <div class="f"><button class="b g" onclick="exportData()">Exportar JSON</button><label style="flex-direction:row;align-items:center;gap:8px">Importar<input type="file" accept=".json" onchange="importData(this.files[0])"></label></div></div>
-  <div class="card"><h2>Tipos de despesa</h2><div class="scroll"><table>
-    <tr><th>Nome</th><th>Frequência</th><th class="n">Orçamento/mês</th><th></th></tr>
+  <div class="card"><h2>Tipos de despesa e orçamento</h2>
+    <p class="note">Define quanto queres gastar por semana, mês ou ano em cada tipo. O site converte para o período que estiveres a ver (ex.: 600 € por ano = 50 € por mês).</p><div class="scroll"><table>
+    <tr><th>Nome</th><th class="n">Orçamento (€)</th><th>Por</th><th class="n">Equivale a</th><th></th></tr>
     ${S.cats.map(c=>`<tr><td><input value="${esc(c.name)}" onchange="upCat('${c.id}','name',this.value)"></td>
-      <td><select onchange="upCat('${c.id}','freq',this.value)">${[['mensal','mensal'],['anual','anual'],['variavel','variável (média)']].map(([v,l])=>`<option value="${v}" ${c.freq===v?'selected':''}>${l}</option>`).join('')}</select></td>
-      <td class="n"><input type="number" step="1" style="width:100px" value="${c.budget||0}" onchange="upCat('${c.id}','budget',+this.value)"></td>
+      <td class="n"><input type="number" step="0.01" style="width:110px" value="${c.budget||0}" onchange="upCat('${c.id}','budget',+this.value)"></td>
+      <td><select onchange="upCat('${c.id}','per',this.value)">${[['sem','semana'],['mes','mês'],['ano','ano']].map(([v,l])=>`<option value="${v}" ${c.per===v?'selected':''}>${l}</option>`).join('')}</select></td>
+      <td class="n">${eur(yearBud(c)/12)} / mês</td>
       <td><button class="b g s" onclick="delCat('${c.id}')">Apagar</button></td></tr>`).join('')}
   </table></div>
   <form style="margin-top:12px" onsubmit="return addCat(event)">
     <label>Novo tipo<input id="n_n" required></label>
-    <label>Frequência<select id="n_f"><option value="mensal">mensal</option><option value="anual">anual</option><option value="variavel">variável (média)</option></select></label>
-    <label>Orçamento/mês<input type="number" id="n_b" value="0"></label><button class="b">Adicionar tipo</button></form></div>
+    <label>Orçamento (€)<input type="number" step="0.01" id="n_b" value="0"></label>
+    <label>Por<select id="n_p"><option value="sem">semana</option><option value="mes" selected>mês</option><option value="ano">ano</option></select></label>
+    <button class="b">Adicionar tipo</button></form></div>
   <div class="card"><h2>Contas bancárias</h2><div class="scroll"><table>
     <tr><th>Nome</th><th></th></tr>
     ${S.banks.map(b=>`<tr><td><input value="${esc(b.name)}" onchange="upBank('${b.id}',this.value)"></td>
@@ -411,18 +443,18 @@ async function sync(){
   if(!rNew&&!lNew&&remote){toast('Já está tudo sincronizado');return}
   if(rNew&&lNew)dir=confirm('Há alterações aqui e na cloud.\nOK = usar a versão da cloud (perde as alterações locais).\nCancelar = enviar a versão local (a da cloud fica no histórico).')?'pull':'push';
   else dir=rNew?'pull':'push';
-  if(dir==='pull'){S=remote;localStorage.setItem(KEY,JSON.stringify(S));meta.last=S.updatedAt;saveMeta();render();toast('Dados recebidos da cloud')}
+  if(dir==='pull'){S=migrate(remote);localStorage.setItem(KEY,JSON.stringify(S));meta.last=S.updatedAt;saveMeta();render();toast('Dados recebidos da cloud')}
   else{if(!S.updatedAt)S.updatedAt=Date.now();localStorage.setItem(KEY,JSON.stringify(S));
     const r=await call('/data',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(S)});
     if(r&&r.ok){meta.last=S.updatedAt;saveMeta();toast('Enviado para a cloud')}}}
 async function hist(){const d=$('#dlg');const ks=await call('/history');if(!ks)return;
   d.innerHTML=`<h2>Histórico de versões</h2><div style="max-height:50vh;overflow:auto">${ks.map(k=>`<div class="f" style="justify-content:space-between;padding:4px 0"><span>${new Date(+k.slice(2)).toLocaleString('pt-PT')}</span><button class="b g s" onclick="restore('${k}')">Restaurar</button></div>`).join('')||'<p class="note">Ainda sem versões.</p>'}</div><p><button class="b g" onclick="$('#dlg').close()">Fechar</button></p>`;d.showModal()}
 async function restore(k){if(!confirm('Substituir os dados locais por esta versão?'))return;
-  const r=await call('/data?v='+encodeURIComponent(k));if(r){S=r;S.updatedAt=Date.now();save();$('#dlg').close();toast('Versão restaurada. Carrega SYNC para a enviar.')}}
+  const r=await call('/data?v='+encodeURIComponent(k));if(r){S=migrate(r);S.updatedAt=Date.now();save();$('#dlg').close();toast('Versão restaurada. Carrega SYNC para a enviar.')}}
 
 function setApi(v){meta.api=v.trim().replace(/\/$/,'');saveMeta();toast('URL guardado')}
 function exportData(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,1)],{type:'application/json'}));a.download='financas-'+today()+'.json';a.click()}
-function importData(f){if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.cats||!d.banks)throw 0;if(!confirm('Substituir os dados atuais pelos do ficheiro?'))return;S=d;save();toast('Dados importados')}catch(e){toast('Ficheiro inválido')}};r.readAsText(f)}
+function importData(f){if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.cats||!d.banks)throw 0;if(!confirm('Substituir os dados atuais pelos do ficheiro?'))return;S=migrate(d);save();toast('Dados importados')}catch(e){toast('Ficheiro inválido')}};r.readAsText(f)}
 function render(){r1();r2();r3();r4()}
 render();
 </script>
