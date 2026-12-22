@@ -41,6 +41,9 @@ dialog{border:1px solid var(--b);border-radius:8px;background:var(--c);color:var
 #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--t);color:var(--bg);padding:8px 14px;border-radius:6px;display:none;z-index:9}
 .note{color:var(--m);font-size:12px}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--a);outline-offset:1px}
+#lock{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;align-items:center;justify-content:center}
+.sb{padding:8px 12px;border-radius:6px;margin-bottom:12px;font-size:13px}
+.sb.bad{background:rgba(239,122,108,.15);color:var(--r)}.sb.warn{background:rgba(224,163,69,.15);color:var(--w)}.sb.ok{background:rgba(92,196,126,.12);color:var(--g)}
 </style>
 </head>
 <body>
@@ -56,11 +59,17 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
   </nav>
 </header>
 <main>
+<div id="sb" class="sb bad"></div>
 <section id="t1" class="on"></section>
 <section id="t2"></section>
 <section id="t3"></section>
 <section id="t4"></section>
 </main>
+<div id="lock"><form onsubmit="return unlock(event)" class="card" style="width:min(340px,92vw);text-align:center;margin:0">
+  <h2 style="font-size:20px;margin-bottom:4px">Finanças</h2><p class="note">Introduz o PIN para entrar e sincronizar com a cloud.</p>
+  <input type="password" id="lk_pin" inputmode="numeric" autocomplete="current-password" placeholder="PIN" style="width:100%;margin:8px 0;text-align:center;font-size:18px" autofocus>
+  <button class="b" style="width:100%">Entrar</button><p id="lk_msg" class="note" style="min-height:18px"></p>
+  <button type="button" id="lk_off" class="b g s" style="display:none" onclick="offline()">Entrar sem ligação</button></form></div>
 <dialog id="dlg"></dialog>
 <div id="toast"></div>
 
@@ -80,7 +89,7 @@ const PAL=['#3cc5bd','#e0a345','#9b87f5','#ef7a6c','#5aa9e6','#a3c957','#e879b0'
 const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2600)};
 
 /* Cola aqui o URL do teu Worker entre as aspas, uma só vez. Exemplo: 'https://financas.o-teu-nome.workers.dev' */
-const APP_VERSION='2026-12-20 · importação por junção';
+const APP_VERSION='2026-12-22 · PIN à entrada e sync seguro';
 const WORKER_URL='https://financas.diogoplour.workers.dev';
 const KEY='fin_state_v1';
 const DEF=()=>({updatedAt:0,
@@ -302,6 +311,8 @@ function r4(){
     <button class="b g" onclick="setApi($('#api_u').value)">Guardar URL</button></div></div>
   <div class="card"><h2>Cópia de segurança</h2><p class="note">Descarrega os teus dados num ficheiro JSON ou importa uma cópia anterior.</p>
     <div class="f"><button class="b g" onclick="exportData()">Exportar JSON</button><label style="flex-direction:row;align-items:center;gap:8px">Importar<input type="file" accept=".json" onchange="importData(this.files[0])"></label></div></div>
+  <div class="card"><h2>Zona de perigo</h2><p class="note">O SYNC normal nunca substitui a cloud: se houver diferenças, funde as versões. Este botão força a cloud a ficar igual a este dispositivo e pede três confirmações.</p>
+    <button class="b g" style="color:var(--r);border-color:var(--r)" onclick="forcePush()">Substituir a cloud por este dispositivo</button></div>
   <div class="card"><h2>Tipos de despesa e orçamento</h2>
     <p class="note">Define quanto queres gastar por semana, mês ou ano em cada tipo. O site converte para o período que estiveres a ver (ex.: 600 € por ano = 50 € por mês).</p><div class="scroll"><table>
     <tr><th>Nome</th><th class="n">Orçamento (€)</th><th>Por</th><th class="n">Equivale a</th><th></th></tr>
@@ -432,25 +443,68 @@ async function refreshPrices(){let n=0;
   if(n){save();toast(n+' preços atualizados')}else toast('Sem preços (verifica o ticker e o SYNC/PIN)')}
 
 /* ---------- Cloudflare ---------- */
+let PIN=null,SYNCED=false;
 function ensureApi(){if(WORKER_URL)meta.api=WORKER_URL.trim().replace(/\/$/,'');if(!meta.api){const u=prompt('URL do teu Worker Cloudflare (ex: https://financas.o-teu-nome.workers.dev):');if(!u)return false;meta.api=u.trim().replace(/\/$/,'');saveMeta()}return true}
-async function call(path,opt={},forcePin){
-  if(!ensureApi())return null;
-  let pin=forcePin||sessionStorage.getItem('pin');if(!pin){pin=prompt('PIN:');if(!pin)return null}
-  try{const r=await fetch(meta.api+path,{...opt,headers:{...(opt.headers||{}),'X-Pin':pin}});
-    if(r.status===401){sessionStorage.removeItem('pin');toast('PIN errado');return null}
-    sessionStorage.setItem('pin',pin);return await r.json()}
-  catch(e){toast('Erro de ligação ao Worker');return null}}
-async function sync(){
-  const pin=prompt('PIN para sincronizar:');if(!pin)return;
-  const remote=await call('/data',{},pin);if(remote===null&&!sessionStorage.getItem('pin'))return;
-  const last=meta.last||0,rNew=remote&&remote.updatedAt>last,lNew=S.updatedAt>last;let dir;
-  if(!rNew&&!lNew&&remote){toast('Já está tudo sincronizado');return}
-  if(rNew&&lNew)dir=confirm('Há alterações aqui e na cloud.\nOK = usar a versão da cloud (perde as alterações locais).\nCancelar = enviar a versão local (a da cloud fica no histórico).')?'pull':'push';
-  else dir=rNew?'pull':'push';
-  if(dir==='pull'){S=migrate(remote);localStorage.setItem(KEY,JSON.stringify(S));meta.last=S.updatedAt;saveMeta();render();toast('Dados recebidos da cloud')}
-  else{if(!S.updatedAt)S.updatedAt=Date.now();localStorage.setItem(KEY,JSON.stringify(S));
-    const r=await call('/data',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(S)});
-    if(r&&r.ok){meta.last=S.updatedAt;saveMeta();toast('Enviado para a cloud')}}}
+async function api(path,opt={}){
+  if(!ensureApi())return{ok:false,status:-1,data:null};
+  try{const r=await fetch(meta.api+path,{...opt,headers:{...(opt.headers||{}),'X-Pin':PIN||''}});let data=null;try{data=await r.json()}catch(e){}return{ok:r.ok,status:r.status,data}}
+  catch(e){return{ok:false,status:0,data:null}}}
+async function call(path,opt){
+  if(!PIN){showLock();return null}
+  const r=await api(path,opt);
+  if(r.status===401){PIN=null;showLock('PIN errado');return null}
+  if(r.status===0){toast('Erro de ligação ao Worker');return null}
+  return r.ok?r.data:null}
+function showLock(msg){$('#lock').style.display='flex';$('#lk_msg').textContent=msg||'';$('#lk_off').style.display=/ligação/.test(msg||'')?'inline-block':'none';setTimeout(()=>$('#lk_pin').focus(),50)}
+async function unlock(ev){ev.preventDefault();const pin=$('#lk_pin').value;if(!pin)return false;
+  $('#lk_msg').textContent='A verificar…';PIN=pin;
+  const r=await api('/data');
+  if(r.status===-1){PIN=null;$('#lk_msg').textContent='Falta o URL do Worker.';return false}
+  if(r.status===401){PIN=null;$('#lk_pin').value='';showLock('PIN errado');return false}
+  if(!r.ok){PIN=null;showLock('Sem ligação à cloud. Podes entrar sem ligação, mas não vais ver os dados mais recentes.');return false}
+  $('#lk_pin').value='';$('#lock').style.display='none';await sync(r);return false}
+function offline(){$('#lock').style.display='none';SYNCED=false;updBar()}
+function updBar(){const b=$('#sb'),un=S.updatedAt>(meta.last||0);
+  b.className='sb '+(!SYNCED?'bad':un?'warn':'ok');
+  b.textContent=!SYNCED?'⚠ Ainda não sincronizaste nesta sessão. Carrega em SYNC antes de adicionar dados.':un?'● Tens alterações por enviar. Carrega em SYNC.':'✓ Sincronizado com a cloud.'}
+function guard(){if(SYNCED)return true;
+  if(confirm('Ainda não sincronizaste nesta sessão.\n\nAntes de adicionar ou alterar dados, faz SYNC para trazeres a versão mais recente da cloud.\n\nOK = sincronizar agora\nCancelar = continuar sem sincronizar')){sync();return false}
+  return confirm('Tens a certeza? Alterar dados sem sincronizar pode criar conflitos com outro dispositivo (as versões serão fundidas no próximo SYNC).')}
+function mergeStates(rem,loc){const m=JSON.parse(JSON.stringify(rem));
+  ['cats','exp','banks','trades'].forEach(k=>{m[k]=m[k]||[];(loc[k]||[]).forEach(x=>{const i=m[k].findIndex(y=>y.id===x.id);if(i<0)m[k].push(x);else m[k][i]=x})});
+  m.assets=m.assets||{};Object.entries(loc.assets||{}).forEach(([mo,a])=>{const o=m.assets[mo]||{banks:{}};m.assets[mo]={...o,...a,banks:{...o.banks,...a.banks}}});
+  m.prices={...(m.prices||{}),...(loc.prices||{})};if(loc.fire)m.fire=loc.fire;
+  m.updatedAt=Math.max(Date.now(),(rem.updatedAt||0)+1);return m}
+async function sync(r0,depth=0){
+  if(!PIN){showLock();return false}
+  const r=r0&&r0.status!==undefined?r0:await api('/data');
+  if(r.status===-1)return false;
+  if(r.status===401){PIN=null;showLock('PIN errado');return false}
+  if(!r.ok){toast('Sem ligação à cloud');return false}
+  const remote=r.data?migrate(r.data):null,last=meta.last||0,rNew=!!remote&&(remote.updatedAt||0)>last,lNew=S.updatedAt>last;
+  const push=async base=>{
+    if(!S.updatedAt)S.updatedAt=Date.now();localStorage.setItem(KEY,JSON.stringify(S));
+    const w=await api('/data',{method:'PUT',headers:{'Content-Type':'application/json','X-Base':String(base)},body:JSON.stringify(S)});
+    if(w.status===409){if(depth<2){toast('A cloud mudou entretanto. A sincronizar de novo…');return sync(null,depth+1)}toast('Conflito persistente. Tenta mais tarde.');return false}
+    if(!w.ok){toast('Não foi possível enviar para a cloud');return false}
+    meta.last=S.updatedAt;saveMeta();SYNCED=true;render();toast('Enviado para a cloud');return true};
+  if(!remote){
+    if(!lNew){SYNCED=true;updBar();toast('A cloud está vazia. Regista dados e carrega em SYNC.');return true}
+    return push(0)}
+  if(!rNew&&!lNew){SYNCED=true;updBar();toast('Já está tudo sincronizado');return true}
+  if(rNew&&!lNew){localStorage.setItem('fin_backup',JSON.stringify(S));S=remote;localStorage.setItem(KEY,JSON.stringify(S));meta.last=S.updatedAt;saveMeta();SYNCED=true;render();toast('Dados atualizados a partir da cloud');return true}
+  if(!rNew&&lNew)return push(remote.updatedAt||0);
+  if(!confirm('Foram feitas alterações neste dispositivo e noutro.\n\nVou FUNDIR as duas versões: nada da cloud é apagado e as tuas alterações daqui são mantidas. (Itens apagados num dos lados podem reaparecer.)\n\nContinuar?'))return false;
+  localStorage.setItem('fin_backup',JSON.stringify(S));S=mergeStates(remote,S);localStorage.setItem(KEY,JSON.stringify(S));
+  return push(remote.updatedAt||0)}
+async function forcePush(){
+  if(!confirm('ATENÇÃO: isto substitui os dados da cloud pelos deste dispositivo. Só deve ser usado em último caso, por exemplo se a cloud ficou corrompida.\n\nContinuar?'))return;
+  if(!confirm('Tens mesmo a certeza? Tudo o que está na cloud e não está neste dispositivo deixa de ser a versão atual (fica apenas no histórico).'))return;
+  if(prompt('Última confirmação. Escreve SUBSTITUIR (em maiúsculas) para continuar:')!=='SUBSTITUIR'){toast('Cancelado');return}
+  if(!PIN){showLock();return}
+  if(!S.updatedAt)S.updatedAt=Date.now();
+  const w=await api('/data',{method:'PUT',headers:{'Content-Type':'application/json','X-Force':'1','X-Base':'0'},body:JSON.stringify(S)});
+  if(w.ok){meta.last=S.updatedAt;saveMeta();SYNCED=true;render();toast('Cloud substituída. A versão anterior está no Histórico.')}else toast('Falhou o envio')}
 async function hist(){const d=$('#dlg');const ks=await call('/history');if(!ks)return;
   d.innerHTML=`<h2>Histórico de versões</h2><div style="max-height:50vh;overflow:auto">${ks.map(k=>`<div class="f" style="justify-content:space-between;padding:4px 0"><span>${new Date(+k.slice(2)).toLocaleString('pt-PT')}</span><button class="b g s" onclick="restore('${k}')">Restaurar</button></div>`).join('')||'<p class="note">Ainda sem versões.</p>'}</div><p><button class="b g" onclick="$('#dlg').close()">Fechar</button></p>`;d.showModal()}
 async function restore(k){if(!confirm('Substituir os dados locais por esta versão?'))return;
@@ -465,8 +519,12 @@ function mergeData(d){
   (d.trades||[]).forEach(t=>{if(!S.trades.some(x=>x.id===t.id))S.trades.push(t)});
   S.banks=S.banks.filter(b=>!(['b1','b2'].includes(b.id)&&/^Banco \d$/.test(b.name)&&!Object.values(S.assets).some(a=>a.banks[b.id])))}
 function importData(f){if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(d.merge){if(!confirm('Juntar estes dados aos que já tens? O que existe não é apagado (um mês já registado é atualizado).'))return;mergeData(d);save();toast('Dados juntados');return}if(!d.cats||!d.banks)throw new Error('formato não reconhecido');if(!confirm('Substituir os dados atuais pelos do ficheiro?'))return;S=migrate(d);save();toast('Dados importados')}catch(e){toast('Ficheiro inválido: '+(e instanceof SyntaxError?'não é um JSON válido':e.message))}};r.readAsText(f)}
-function render(){r1();r2();r3();r4()}
+function render(){r1();r2();r3();r4();updBar()}
+['saveExp','delExp','upCat','addCat','delCat','saveAsset','delAsset','upBank','addBank','delBank','saveTrade','delTrade','setFire','importData','restore'].forEach(n=>{
+  const f=window[n];window[n]=function(...a){if(!guard()){const e=a[0];if(e&&e.preventDefault)e.preventDefault();return false}return f.apply(this,a)}});
+addEventListener('beforeunload',e=>{if(S.updatedAt>(meta.last||0)){e.preventDefault();e.returnValue=''}});
 render();
+setTimeout(()=>{const i=$('#lk_pin');if(i)i.focus()},100);
 </script>
 </body>
 </html>
