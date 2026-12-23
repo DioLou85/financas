@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Finanças</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0b1115">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Finanças">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
 :root{color-scheme:dark;--bg:#0b1115;--c:#131c22;--t:#e5ecef;--m:#8fa1ab;--b:#24343d;--a:#3cc5bd;--w:#e0a345;--r:#ef7a6c;--g:#5cc47e}
@@ -49,6 +56,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 <body>
 <header>
   <h1>Finanças</h1>
+  <button class="b g s" id="inst" style="display:none" onclick="installApp()">Instalar app</button>
   <button class="b g s" onclick="hist()">Histórico</button>
   <button class="b" onclick="sync()" id="syncBtn">SYNC</button>
   <nav id="nav">
@@ -89,7 +97,7 @@ const PAL=['#3cc5bd','#e0a345','#9b87f5','#ef7a6c','#5aa9e6','#a3c957','#e879b0'
 const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2600)};
 
 /* Cola aqui o URL do teu Worker entre as aspas, uma só vez. Exemplo: 'https://financas.o-teu-nome.workers.dev' */
-const APP_VERSION='2026-12-22 · PIN à entrada e sync seguro';
+const APP_VERSION='2026-12-23 · app instalável';
 const WORKER_URL='https://financas.diogoplour.workers.dev';
 const KEY='fin_state_v1';
 const DEF=()=>({updatedAt:0,
@@ -522,6 +530,11 @@ function importData(f){if(!f)return;const r=new FileReader();r.onload=()=>{try{c
 function render(){r1();r2();r3();r4();updBar()}
 ['saveExp','delExp','upCat','addCat','delCat','saveAsset','delAsset','upBank','addBank','delBank','saveTrade','delTrade','setFire','importData','restore'].forEach(n=>{
   const f=window[n];window[n]=function(...a){if(!guard()){const e=a[0];if(e&&e.preventDefault)e.preventDefault();return false}return f.apply(this,a)}});
+let deferredInstall=null;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstall=e;$('#inst').style.display='inline-block'});
+addEventListener('appinstalled',()=>{deferredInstall=null;$('#inst').style.display='none';toast('App instalada')});
+async function installApp(){if(!deferredInstall)return;deferredInstall.prompt();await deferredInstall.userChoice;deferredInstall=null;$('#inst').style.display='none'}
+if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 addEventListener('beforeunload',e=>{if(S.updatedAt>(meta.last||0)){e.preventDefault();e.returnValue=''}});
 render();
 setTimeout(()=>{const i=$('#lk_pin');if(i)i.focus()},100);
