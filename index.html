@@ -97,7 +97,7 @@ const PAL=['#3cc5bd','#e0a345','#9b87f5','#ef7a6c','#5aa9e6','#a3c957','#e879b0'
 const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2600)};
 
 /* Cola aqui o URL do teu Worker entre as aspas, uma só vez. Exemplo: 'https://financas.o-teu-nome.workers.dev' */
-const APP_VERSION='2026-12-23 · app instalável';
+const APP_VERSION='2026-12-23 · cache e diagnóstico';
 const WORKER_URL='https://financas.diogoplour.workers.dev';
 const KEY='fin_state_v1';
 const DEF=()=>({updatedAt:0,
@@ -319,6 +319,10 @@ function r4(){
     <button class="b g" onclick="setApi($('#api_u').value)">Guardar URL</button></div></div>
   <div class="card"><h2>Cópia de segurança</h2><p class="note">Descarrega os teus dados num ficheiro JSON ou importa uma cópia anterior.</p>
     <div class="f"><button class="b g" onclick="exportData()">Exportar JSON</button><label style="flex-direction:row;align-items:center;gap:8px">Importar<input type="file" accept=".json" onchange="importData(this.files[0])"></label></div></div>
+  <div class="card"><h2>App e cache</h2>
+    <p class="note">Limpa só os ficheiros da app guardados pelo browser (cache e service worker) e recarrega, para obteres a versão mais recente. Os teus dados (despesas, património, carteira) <b>não</b> são apagados.</p>
+    <div class="f"><button class="b g" onclick="clearCache()">Limpar cache e recarregar</button><button class="b g" onclick="diagApp()">Diagnosticar instalação</button></div>
+    <div id="diag" style="margin-top:10px;display:grid;gap:4px;font-size:13px"></div></div>
   <div class="card"><h2>Zona de perigo</h2><p class="note">O SYNC normal nunca substitui a cloud: se houver diferenças, funde as versões. Este botão força a cloud a ficar igual a este dispositivo e pede três confirmações.</p>
     <button class="b g" style="color:var(--r);border-color:var(--r)" onclick="forcePush()">Substituir a cloud por este dispositivo</button></div>
   <div class="card"><h2>Tipos de despesa e orçamento</h2>
@@ -530,6 +534,25 @@ function importData(f){if(!f)return;const r=new FileReader();r.onload=()=>{try{c
 function render(){r1();r2();r3();r4();updBar()}
 ['saveExp','delExp','upCat','addCat','delCat','saveAsset','delAsset','upBank','addBank','delBank','saveTrade','delTrade','setFire','importData','restore'].forEach(n=>{
   const f=window[n];window[n]=function(...a){if(!guard()){const e=a[0];if(e&&e.preventDefault)e.preventDefault();return false}return f.apply(this,a)}});
+async function clearCache(){
+  if(!confirm('Vou limpar a cache da app (ficheiros guardados pelo browser) e recarregar para obteres a versão mais recente.\n\nOs teus dados NÃO são apagados.\n\nContinuar?'))return;
+  try{
+    if('serviceWorker' in navigator)for(const r of await navigator.serviceWorker.getRegistrations())await r.unregister();
+    if(window.caches)for(const k of await caches.keys())await caches.delete(k);
+    await Promise.all(['./','index.html','sw.js','manifest.webmanifest'].map(u=>fetch(u,{cache:'reload'}).catch(()=>{})));
+  }catch(e){}
+  location.reload()}
+async function diagApp(){const L=[],ok=(c,t)=>L.push((c?'✓ ':'✗ ')+t);
+  ok(location.protocol==='https:'||location.hostname==='localhost','Site em HTTPS');
+  ok(!/; wv\)|FBAN|FBAV|Instagram|Line\//.test(navigator.userAgent),'Estás num browser normal (não numa app com browser embutido)');
+  const mu=document.querySelector('link[rel=manifest]')?.href;let m=null;
+  try{const r=await fetch(mu,{cache:'reload'});ok(r.ok,'Manifest encontrado (HTTP '+r.status+')');m=await r.json()}catch(e){ok(false,'O manifest não carrega ou não é um JSON válido')}
+  if(m){ok(!!m.name&&!!m.start_url&&m.display==='standalone','Manifest com nome, start_url e display standalone');
+    for(const ic of m.icons||[]){try{const r=await fetch(new URL(ic.src,mu),{cache:'reload'});ok(r.ok,'Ícone '+ic.sizes+' ('+ic.purpose+'): HTTP '+r.status)}catch(e){ok(false,'Ícone '+ic.src+' não carrega')}}}
+  if('serviceWorker' in navigator){ok(!!await navigator.serviceWorker.getRegistration(),'Service worker registado');ok(!!navigator.serviceWorker.controller,'Service worker a controlar esta página (se falhar, recarrega uma vez)')}
+  else ok(false,'Este browser não suporta service workers');
+  L.push(matchMedia('(display-mode: standalone)').matches?'✓ A correr como app instalada':deferredInstall?'✓ O Chrome oferece a instalação agora':'ℹ O Chrome ainda não ofereceu a instalação (ou a app já está instalada)');
+  $('#diag').innerHTML=L.map(x=>`<div class="${x[0]==='✗'?'dn':x[0]==='✓'?'up':'note'}">${x}</div>`).join('')}
 let deferredInstall=null;
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstall=e;$('#inst').style.display='inline-block'});
 addEventListener('appinstalled',()=>{deferredInstall=null;$('#inst').style.display='none';toast('App instalada')});
