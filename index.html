@@ -60,9 +60,10 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
   <button class="b g s" onclick="hist()">Histórico</button>
   <button class="b" onclick="sync()" id="syncBtn">SYNC</button>
   <nav id="nav">
-    <button data-t="t1" class="on">Despesas e orçamento</button>
+    <button data-t="t1" class="on">Despesas familiares</button>
     <button data-t="t2">Património</button>
     <button data-t="t3">Carteira</button>
+    <button data-t="t5">Rendimento pessoal</button>
     <button data-t="t4">Gestão</button>
   </nav>
 </header>
@@ -72,6 +73,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 <section id="t2"></section>
 <section id="t3"></section>
 <section id="t4"></section>
+<section id="t5"></section>
 </main>
 <div id="lock"><form onsubmit="return unlock(event)" class="card" style="width:min(340px,92vw);text-align:center;margin:0">
   <h2 style="font-size:20px;margin-bottom:4px">Finanças</h2><p class="note">Introduz o PIN para entrar e sincronizar com a cloud.</p>
@@ -97,7 +99,7 @@ const PAL=['#3cc5bd','#e0a345','#9b87f5','#ef7a6c','#5aa9e6','#a3c957','#e879b0'
 const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2600)};
 
 /* Cola aqui o URL do teu Worker entre as aspas, uma só vez. Exemplo: 'https://financas.o-teu-nome.workers.dev' */
-const APP_VERSION='2026-12-23 · cache e diagnóstico';
+const APP_VERSION='2026-12-24 · rendimento pessoal';
 const WORKER_URL='https://financas.diogoplour.workers.dev';
 const KEY='fin_state_v1';
 const DEF=()=>({updatedAt:0,
@@ -105,7 +107,9 @@ const DEF=()=>({updatedAt:0,
   exp:[],banks:[{id:'b1',name:'Banco 1'},{id:'b2',name:'Banco 2'}],assets:{},trades:[],prices:{}});
 function migrate(d){const old={};
   (d.cats||[]).forEach(c=>{if(!c.per){old[c.id]=c.freq;if(c.freq==='anual'){c.per='ano';c.budget=(+c.budget||0)*12}else c.per='mes';delete c.freq}});
-  (d.exp||[]).forEach(e=>{if(!e.per)e.per=old[e.cat]==='anual'?'ano':((d.cats||[]).find(c=>c.id===e.cat)?.per||'mes')});return d}
+  (d.exp||[]).forEach(e=>{if(!e.per)e.per=old[e.cat]==='anual'?'ano':((d.cats||[]).find(c=>c.id===e.cat)?.per||'mes')});
+  d.inc=d.inc||[];d.cfg=d.cfg||{res:30};if(!d.itypes||!d.itypes.length)d.itypes=ITYPES0();return d}
+function ITYPES0(){return[{id:'i_rec',name:'Recibos verdes (faturado)',kind:'in'},{id:'i_ss',name:'Segurança Social',kind:'tax'},{id:'i_irs',name:'IRS',kind:'tax'},{id:'i_fam',name:'Transferência para conta familiar',kind:'fam'},{id:'i_out',name:'Outros gastos pessoais',kind:'out'}]}
 let S=migrate(JSON.parse(localStorage.getItem(KEY)||'null')||DEF());
 let meta=JSON.parse(localStorage.getItem('fin_meta')||'{}');
 const saveMeta=()=>localStorage.setItem('fin_meta',JSON.stringify(meta));
@@ -325,7 +329,7 @@ function r4(){
     <div id="diag" style="margin-top:10px;display:grid;gap:4px;font-size:13px"></div></div>
   <div class="card"><h2>Zona de perigo</h2><p class="note">O SYNC normal nunca substitui a cloud: se houver diferenças, funde as versões. Este botão força a cloud a ficar igual a este dispositivo e pede três confirmações.</p>
     <button class="b g" style="color:var(--r);border-color:var(--r)" onclick="forcePush()">Substituir a cloud por este dispositivo</button></div>
-  <div class="card"><h2>Tipos de despesa e orçamento</h2>
+  <div class="card"><h2>Tipos de despesa familiar e orçamento</h2>
     <p class="note">Define quanto queres gastar por semana, mês ou ano em cada tipo. O site converte para o período que estiveres a ver (ex.: 600 € por ano = 50 € por mês).</p><div class="scroll"><table>
     <tr><th>Nome</th><th class="n">Orçamento (€)</th><th>Por</th><th class="n">Equivale a</th><th></th></tr>
     ${S.cats.map(c=>`<tr><td><input value="${esc(c.name)}" onchange="upCat('${c.id}','name',this.value)"></td>
@@ -339,6 +343,15 @@ function r4(){
     <label>Orçamento (€)<input type="number" step="0.01" id="n_b" value="0"></label>
     <label>Por<select id="n_p"><option value="sem">semana</option><option value="mes" selected>mês</option><option value="ano">ano</option></select></label>
     <button class="b">Adicionar tipo</button></form></div>
+  <div class="card"><h2>Tipos de rendimento pessoal</h2>
+    <p class="note">A «natureza» decide como entra nas contas: rendimento soma ao faturado; imposto/contribuição desconta para chegar ao líquido; transferência para a família e gasto pessoal descontam ao líquido.</p><div class="scroll"><table>
+    <tr><th>Nome</th><th>Natureza</th><th></th></tr>
+    ${S.itypes.map(t=>`<tr><td><input value="${esc(t.name)}" onchange="upIType('${t.id}','name',this.value)"></td>
+      <td><select onchange="upIType('${t.id}','kind',this.value)">${Object.entries(IK).map(([v,l])=>`<option value="${v}" ${t.kind===v?'selected':''}>${l}</option>`).join('')}</select></td>
+      <td><button class="b g s" onclick="delIType('${t.id}')">Apagar</button></td></tr>`).join('')}
+  </table></div>
+  <form style="margin-top:12px" onsubmit="return addIType(event)"><label>Novo tipo<input id="it_n" required></label>
+    <label>Natureza<select id="it_k">${Object.entries(IK).map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label><button class="b">Adicionar tipo</button></form></div>
   <div class="card"><h2>Contas bancárias</h2><div class="scroll"><table>
     <tr><th>Nome</th><th></th></tr>
     ${S.banks.map(b=>`<tr><td><input value="${esc(b.name)}" onchange="upBank('${b.id}',this.value)"></td>
@@ -454,6 +467,75 @@ async function refreshPrices(){let n=0;
     S.prices[h.isin]={p,cur:'EUR',t:Date.now()};n++}
   if(n){save();toast(n+' preços atualizados')}else toast('Sem preços (verifica o ticker e o SYNC/PIN)')}
 
+/* ---------- TAB 5: rendimento pessoal ---------- */
+const IK={in:'Rendimento',tax:'Imposto / contribuição',fam:'Transferência para a família',out:'Gasto pessoal'};
+let iv={k:'mes',t:vstart('mes',Date.now())},editI=null;
+const setIV=k=>{iv={k,t:vstart(k,Date.now())};r5()};
+const navIV=n=>{iv.t=vstep(iv.k,iv.t,n);r5()};
+function incSum(from,to){const o={in:0,tax:0,fam:0,out:0};
+  S.inc.forEach(e=>{const t=S.itypes.find(x=>x.id===e.type);if(!t)return;const d=ymd(e.date);if(d>=from&&d<to)o[t.kind]+=e.amount});
+  o.net=o.in-o.tax;o.left=o.net-o.fam-o.out;return o}
+function r5(){
+  const k=iv.k,va=iv.t,vb=vend(k,va),c=incSum(va,vb),tp=c.in>0?c.tax/c.in*100:0;
+  const now=mi(Date.now()),idx=Array.from({length:12},(_,i)=>now-11+i),ser=idx.map(i=>({i,...incSum(miStart(i),miStart(i+1))}));
+  const fm=S.inc.length?Math.min(...S.inc.map(e=>mi(ymd(e.date)))):now,win=ser.filter(x=>x.i>=fm),n=win.length||1,A=f=>sum(win.map(x=>x[f]))/n;
+  const avgIn=A('in'),avgNet=A('net'),avgFam=A('fam'),tIn=sum(win.map(x=>x.in)),effTax=tIn>0?sum(win.map(x=>x.tax))/tIn*100:0;
+  const res=S.cfg?.res??30,reserved=c.in*res/100,toSave=Math.max(0,reserved-c.tax);
+  const nets=win.map(x=>x.net),mean=sum(nets)/n,cv=mean>0?Math.sqrt(sum(nets.map(v=>(v-mean)**2))/n)/mean:0;
+  const sg=[];
+  if(!S.inc.length)sg.push('Começa por registar um recibo (tipo «Recibos verdes») e os pagamentos de Segurança Social e IRS. Não precisas de registar todos os gastos.');
+  if(c.in>0&&c.tax===0)sg.push(`Ainda não registaste Segurança Social nem IRS neste período. Como se pagam depois de faturares, vai guardando ${res}% do faturado (${eur(reserved)}).`);
+  else if(toSave>0)sg.push(`Pelo teu objetivo de ${res}%, ainda faltam guardar ${eur(toSave)} para impostos neste período.`);
+  if(c.in>0&&c.left<0)sg.push('Neste período saiu mais do que o rendimento líquido (transferências e gastos pessoais).');
+  if(avgFam>0&&avgSpend()>0)sg.push(`Transferes em média ${eur(avgFam)} por mês para a conta familiar. As despesas familiares registadas rondam ${eur(avgSpend())} por mês.`);
+  if(n>=3&&cv>.3)sg.push(`O rendimento líquido varia bastante (cerca de ±${(cv*100).toFixed(0)}% em torno da média). Um fundo de 3 a 6 meses de líquido ajuda nos meses fracos.`);
+  const ed=editI&&S.inc.find(x=>x.id===editI)||{date:today(),type:S.itypes[0]?.id,amount:'',note:''};
+  const ents=S.inc.filter(e=>{const d=ymd(e.date);return d>=va&&d<vb}).sort((a,b)=>b.date.localeCompare(a.date));
+  $('#t5').innerHTML=`
+  <div class="card"><div class="f">
+    ${[['mes','Mês'],['ano','Ano']].map(([x,l])=>`<button class="b s ${k===x?'':'g'}" onclick="setIV('${x}')">${l}</button>`).join('')}
+    <button class="b g s" onclick="navIV(-1)" aria-label="Período anterior">‹</button><strong style="min-width:180px;text-align:center">${vlabel(k,va)}</strong><button class="b g s" onclick="navIV(1)" aria-label="Período seguinte">›</button>
+    <button class="b g s" onclick="setIV('${k}')">Hoje</button>
+    <label style="margin-left:auto">% do faturado a reservar para SS + IRS<input type="number" min="0" max="100" step="1" value="${res}" onchange="setRes(this.value)" style="width:90px"></label></div></div>
+  <div class="kpis">${kpi('Faturado',eur(c.in))}${kpi('Impostos e contribuições',eur(c.tax),c.in>0?tp.toFixed(1)+'% do faturado':'')}${kpi('Líquido',eur(c.net),'depois de impostos',c.net>0?'up':'')}${kpi('Para a conta familiar',eur(c.fam))}${kpi('Outros gastos pessoais',eur(c.out))}${kpi('Sobra pessoal',eur(c.left),'líquido − família − outros',c.left>=0?'up':'dn')}</div>
+  <div class="kpis">${kpi('Faturado por mês (média)',eur(avgIn),'desde o primeiro registo, até 12 meses')}${kpi('Líquido por mês (média)',eur(avgNet))}${kpi('Líquido anual (projeção)',eur(avgNet*12))}${kpi('Taxa efetiva de impostos',effTax>0?effTax.toFixed(1)+'%':'—','impostos ÷ faturado')}${kpi('Ainda por guardar',eur(toSave),'neste período, objetivo de '+res+'%',toSave>0?'dn':'up')}</div>
+  <div class="row">
+    <div class="card"><h2>Para onde vai o faturado (12 meses)</h2><div class="ch"><canvas id="c13"></canvas></div></div>
+    <div class="card"><h2>Líquido por mês e média</h2><div class="ch"><canvas id="c14"></canvas></div></div>
+    <div class="card"><h2>Distribuição no período</h2><div class="ch"><canvas id="c15"></canvas></div></div></div>
+  ${ins(sg)}
+  <div class="card"><h2>${editI?'Editar lançamento':'Novo lançamento'}</h2>
+    <form onsubmit="return saveInc(event)">
+      <label>Data<input type="date" id="i_d" value="${ed.date}" required></label>
+      <label>Tipo<select id="i_t">${S.itypes.map(t=>`<option value="${t.id}" ${t.id===ed.type?'selected':''}>${t.name}</option>`).join('')}</select></label>
+      <label>Valor (€)<input type="number" step="0.01" id="i_a" value="${ed.amount}" required></label>
+      <label>Nota<input id="i_n" value="${ed.note||''}"></label>
+      <button class="b">${editI?'Guardar':'Adicionar'}</button>${editI?'<button type="button" class="b g" onclick="editI=null;r5()">Cancelar</button>':''}
+    </form><p class="note">Regista o que faturas, a Segurança Social, o IRS e o que transferes para a conta familiar. Não precisas de registar todos os gastos. Os tipos podem ser alterados na Gestão.</p></div>
+  <div class="card"><h2>Lançamentos deste período</h2><div class="scroll"><table>
+    <tr><th>Data</th><th>Tipo</th><th>Natureza</th><th class="n">Valor</th><th>Nota</th><th></th></tr>
+    ${ents.map(e=>{const t=S.itypes.find(x=>x.id===e.type);return`<tr><td>${e.date}</td><td>${t?t.name:'?'}</td><td>${t?IK[t.kind]:''}</td><td class="n">${eur(e.amount)}</td><td>${e.note||''}</td>
+      <td><button class="b g s" onclick="editI='${e.id}';r5();scrollTo(0,0)">Editar</button> <button class="b g s" onclick="delInc('${e.id}')">Apagar</button></td></tr>`}).join('')||'<tr><td colspan="6" class="note">Sem lançamentos neste período.</td></tr>'}
+  </table></div></div>`;
+  const lb=ser.map(x=>MN(miKey(x.i)));
+  draw('c13',{type:'bar',data:{labels:lb,datasets:[{label:'Impostos',data:ser.map(x=>+x.tax.toFixed(2)),backgroundColor:'#ef7a6c'},{label:'Conta familiar',data:ser.map(x=>+x.fam.toFixed(2)),backgroundColor:'#3cc5bd'},
+    {label:'Outros gastos',data:ser.map(x=>+x.out.toFixed(2)),backgroundColor:'#9aa7b0'},{label:'Sobra pessoal',data:ser.map(x=>+x.left.toFixed(2)),backgroundColor:'#5cc47e'}]},
+    options:{scales:{x:{stacked:true},y:{stacked:true,ticks:{callback:v=>eur0(v)}}},plugins:{tooltip:{callbacks:{label:q=>q.dataset.label+': '+eur(q.raw)}}}}});
+  draw('c14',{type:'line',data:{labels:lb,datasets:[{label:'Líquido',data:ser.map(x=>+x.net.toFixed(2)),borderColor:'#3cc5bd',backgroundColor:'rgba(60,197,189,.15)',fill:true,tension:.25},
+    {label:'Média',data:ser.map(()=>+avgNet.toFixed(2)),borderColor:'#e0a345',borderDash:[6,4],pointRadius:0}]},
+    options:{plugins:{tooltip:{callbacks:{label:q=>q.dataset.label+': '+eur(q.raw)}}},scales:{y:{ticks:{callback:v=>eur0(v)}}}}});
+  draw('c15',{type:'doughnut',data:{labels:['Impostos','Conta familiar','Outros gastos','Sobra pessoal'],datasets:[{data:[c.tax,c.fam,c.out,Math.max(c.left,0)].map(v=>+v.toFixed(2)),backgroundColor:['#ef7a6c','#3cc5bd','#9aa7b0','#5cc47e'],borderWidth:0}]},
+    options:{plugins:{tooltip:{callbacks:{label:q=>q.label+': '+eur(q.raw)}}}}});
+}
+function saveInc(ev){ev.preventDefault();const o={id:editI||uid(),date:$('#i_d').value,type:$('#i_t').value,amount:+$('#i_a').value,note:$('#i_n').value};
+  if(editI)S.inc=S.inc.map(x=>x.id===editI?o:x);else S.inc.push(o);iv.t=vstart(iv.k,ymd(o.date));editI=null;save();return false}
+function delInc(id){if(confirm('Apagar este lançamento?')){S.inc=S.inc.filter(x=>x.id!==id);save()}}
+function setRes(v){S.cfg={...(S.cfg||{}),res:+v};save()}
+function upIType(id,k,v){if(k==='name'){v=v.trim();if(!v)return r4()}S.itypes.find(t=>t.id===id)[k]=v;save()}
+function addIType(ev){ev.preventDefault();S.itypes.push({id:uid(),name:$('#it_n').value.trim(),kind:$('#it_k').value});save();return false}
+function delIType(id){const n=S.inc.filter(e=>e.type===id).length;if(!confirm(n?`Apagar este tipo e os ${n} lançamentos associados?`:'Apagar este tipo?'))return;
+  S.inc=S.inc.filter(e=>e.type!==id);S.itypes=S.itypes.filter(t=>t.id!==id);save()}
+
 /* ---------- Cloudflare ---------- */
 let PIN=null,SYNCED=false;
 function ensureApi(){if(WORKER_URL)meta.api=WORKER_URL.trim().replace(/\/$/,'');if(!meta.api){const u=prompt('URL do teu Worker Cloudflare (ex: https://financas.o-teu-nome.workers.dev):');if(!u)return false;meta.api=u.trim().replace(/\/$/,'');saveMeta()}return true}
@@ -483,9 +565,9 @@ function guard(){if(SYNCED)return true;
   if(confirm('Ainda não sincronizaste nesta sessão.\n\nAntes de adicionar ou alterar dados, faz SYNC para trazeres a versão mais recente da cloud.\n\nOK = sincronizar agora\nCancelar = continuar sem sincronizar')){sync();return false}
   return confirm('Tens a certeza? Alterar dados sem sincronizar pode criar conflitos com outro dispositivo (as versões serão fundidas no próximo SYNC).')}
 function mergeStates(rem,loc){const m=JSON.parse(JSON.stringify(rem));
-  ['cats','exp','banks','trades'].forEach(k=>{m[k]=m[k]||[];(loc[k]||[]).forEach(x=>{const i=m[k].findIndex(y=>y.id===x.id);if(i<0)m[k].push(x);else m[k][i]=x})});
+  ['cats','exp','banks','trades','inc','itypes'].forEach(k=>{m[k]=m[k]||[];(loc[k]||[]).forEach(x=>{const i=m[k].findIndex(y=>y.id===x.id);if(i<0)m[k].push(x);else m[k][i]=x})});
   m.assets=m.assets||{};Object.entries(loc.assets||{}).forEach(([mo,a])=>{const o=m.assets[mo]||{banks:{}};m.assets[mo]={...o,...a,banks:{...o.banks,...a.banks}}});
-  m.prices={...(m.prices||{}),...(loc.prices||{})};if(loc.fire)m.fire=loc.fire;
+  m.prices={...(m.prices||{}),...(loc.prices||{})};if(loc.fire)m.fire=loc.fire;if(loc.cfg)m.cfg=loc.cfg;
   m.updatedAt=Math.max(Date.now(),(rem.updatedAt||0)+1);return m}
 async function sync(r0,depth=0){
   if(!PIN){showLock();return false}
@@ -531,8 +613,8 @@ function mergeData(d){
   (d.trades||[]).forEach(t=>{if(!S.trades.some(x=>x.id===t.id))S.trades.push(t)});
   S.banks=S.banks.filter(b=>!(['b1','b2'].includes(b.id)&&/^Banco \d$/.test(b.name)&&!Object.values(S.assets).some(a=>a.banks[b.id])))}
 function importData(f){if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(d.merge){if(!confirm('Juntar estes dados aos que já tens? O que existe não é apagado (um mês já registado é atualizado).'))return;mergeData(d);save();toast('Dados juntados');return}if(!d.cats||!d.banks)throw new Error('formato não reconhecido');if(!confirm('Substituir os dados atuais pelos do ficheiro?'))return;S=migrate(d);save();toast('Dados importados')}catch(e){toast('Ficheiro inválido: '+(e instanceof SyntaxError?'não é um JSON válido':e.message))}};r.readAsText(f)}
-function render(){r1();r2();r3();r4();updBar()}
-['saveExp','delExp','upCat','addCat','delCat','saveAsset','delAsset','upBank','addBank','delBank','saveTrade','delTrade','setFire','importData','restore'].forEach(n=>{
+function render(){r1();r2();r3();r4();r5();updBar()}
+['saveExp','delExp','upCat','addCat','delCat','saveAsset','delAsset','upBank','addBank','delBank','saveTrade','delTrade','setFire','importData','restore','saveInc','delInc','setRes','upIType','addIType','delIType'].forEach(n=>{
   const f=window[n];window[n]=function(...a){if(!guard()){const e=a[0];if(e&&e.preventDefault)e.preventDefault();return false}return f.apply(this,a)}});
 async function clearCache(){
   if(!confirm('Vou limpar a cache da app (ficheiros guardados pelo browser) e recarregar para obteres a versão mais recente.\n\nOs teus dados NÃO são apagados.\n\nContinuar?'))return;
